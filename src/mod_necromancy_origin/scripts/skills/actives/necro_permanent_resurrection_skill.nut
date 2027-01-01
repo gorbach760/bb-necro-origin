@@ -9,7 +9,7 @@ this.necro_permanent_resurrection_skill <- this.inherit("scripts/skills/skill", 
 	function create()
 	{
 		::Legends.Actives.onCreate(this, ::Legends.Active.NecroPermanentResurrection);
-		this.m.Description = "Bind one of your risen thralls to your banner for good. It keeps the gear it fell in and the trade it knew in life - only its warmth is gone.";
+		this.m.Description = "Bind one of your risen thralls to your banner for good. It keeps the gear it still carries and the trade it knew in life - only its warmth is gone.";
 		// Our own copies of the art with a green frame (tools/green_frame.py),
 		// so the origin's skills are not confused with the donor skills.
 		this.m.Icon = "skills/necro_perm_res_active.png";
@@ -61,6 +61,9 @@ this.necro_permanent_resurrection_skill <- this.inherit("scripts/skills/skill", 
 				? "[color=" + this.Const.UI.Color.NegativeValue + "]Already used this battle[/color]"
 				: "Can be used on one thrall per battle"
 		});
+		if (!::NecroOrigin.hasRosterSpace())
+			ret.push({ id = 11, type = "text", icon = "ui/icons/warning.png",
+				text = "[color=" + this.Const.UI.Color.NegativeValue + "]No room in the company[/color]" });
 		return ret;
 	}
 
@@ -72,12 +75,12 @@ this.necro_permanent_resurrection_skill <- this.inherit("scripts/skills/skill", 
 
 	function isUsable()
 	{
-		return this.skill.isUsable() && !this.isUsedThisCombat();
+		return this.skill.isUsable() && !this.isUsedThisCombat() && ::NecroOrigin.hasRosterSpace();
 	}
 
 	function onVerifyTarget( _originTile, _targetTile )
 	{
-		if (!this.skill.onVerifyTarget(_originTile, _targetTile))
+		if (!::NecroOrigin.hasRosterSpace() || !this.skill.onVerifyTarget(_originTile, _targetTile))
 		{
 			::NecroOrigin.debugTarget("base skill check failed");
 			return false;
@@ -119,27 +122,35 @@ this.necro_permanent_resurrection_skill <- this.inherit("scripts/skills/skill", 
 		return true;
 	}
 
+	// Vanilla debits AP and fatigue before onUse. Restore the exact values
+	// (including modifiers) if the engine or a third-party hook vetoes binding.
+	function use( _targetTile, _forFree = false )
+	{
+		local user = this.getContainer().getActor();
+		local ap = user.getActionPoints(), fatigue = user.getFatigue();
+		local ok = this.skill.use(_targetTile, _forFree);
+		if (!ok && !_forFree)
+		{
+			if (user.getActionPoints() != ap) user.setActionPoints(ap);
+			if (user.getFatigue() != fatigue) user.setFatigue(fatigue);
+		}
+		return ok;
+	}
+
 	function onUse( _user, _targetTile )
 	{
-		// Errors are refunded instead of being let loose on the script VM
-		// mid-battle (a hard error here can break UI state for the session).
 		try
 		{
-			local target = _targetTile.getEntity();
-			if (target == null) return false;
-
-			::NecroOrigin.playRaiseEffects(this, _user, _targetTile, "binds a thrall for good");
-
-			local ok = ::NecroOrigin.bindThrallPermanently(_user, target);
-			if (!ok) return false;
-
-			::NecroOrigin.PermUsedThisCombat[_user.getID()] <- true;
-			return true;
+			if (this.isUsedThisCombat() || !::NecroOrigin.bindThrallPermanently(_user, _targetTile.getEntity())) return false;
 		}
 		catch (e)
 		{
 			::logWarning("[NecroOrigin] permanent resurrection error: " + e);
 			return false;
 		}
+		::NecroOrigin.PermUsedThisCombat[_user.getID()] <- true;
+		try { ::NecroOrigin.playRaiseEffects(this, _user, _targetTile, "binds a thrall for good"); }
+		catch (e) { ::logWarning("[NecroOrigin] binding visuals: " + e); }
+		return true;
 	}
 });

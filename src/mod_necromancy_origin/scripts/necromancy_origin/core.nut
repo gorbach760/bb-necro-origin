@@ -2693,11 +2693,12 @@
 		local pool = [];
 		local record = ::NecroOrigin.findCorpseRecord(_entity);
 		if (record != null && ("Perks" in record) && record.Perks != null)
-			pool = clone record.Perks;
+			foreach (id in record.Perks)
+				if (typeof id == "string" && pool.find(id) == null && !_entity.getSkills().hasSkill(id)) pool.push(id);
 
 		local granted = 0;
 		local count = ::Math.min(pool.len(), ::Math.rand(5, 7));
-		for (local i = 0; i < count; i = i + 1)
+		while (granted < count && pool.len() > 0)
 		{
 			local idx = ::Math.rand(0, pool.len() - 1);
 			if (::NecroOrigin.grantPerkByID(_entity, pool[idx])) granted = granted + 1;
@@ -2816,26 +2817,36 @@
 // Permanent Resurrection - bind a thrall into the roster for good
 // ===========================================================================
 
+::NecroOrigin.hasRosterSpace <- function ()
+{
+	return ::World.getPlayerRoster().getAll().len() < ::World.Assets.getBrothersMax();
+}
+
 ::NecroOrigin.isHumanThrall <- function ( _actor )
 {
-	if (_actor == null) return false;
-	if (!_actor.getFlags().has("NecroSourceType")) return false;
-	return ::NecroOrigin.isRisenHuman(_actor.getFlags().getAsInt("NecroSourceType"));
+	if (_actor == null || !_actor.isAlive() || _actor.isDying()) return false;
+	local flags = _actor.getFlags();
+	if (!flags.has("NecroTemporaryThrall") || flags.has("NecroSoulRipped") || !flags.has("NecroSourceType")) return false;
+	return ::NecroOrigin.isRisenHuman(flags.getAsInt("NecroSourceType"));
+}
+
+// Exact Legends 19.4.17 IDs. Music, poison, bandages and magic are not weapons.
+::NecroOrigin.isCombatMastery <- function ( _id )
+{
+	return [
+		"perk.mastery.mace", "perk.mastery.flail", "perk.mastery.hammer", "perk.mastery.axe",
+		"perk.mastery.cleaver", "perk.mastery.sword", "perk.mastery.dagger", "perk.mastery.polearm",
+		"perk.mastery.spear", "perk.mastery.crossbow", "perk.mastery.bow", "perk.mastery.throwing",
+		"perk.shield_expert", "perk.legend_mastery_staves", "perk.legend_mastery_nets",
+		"perk.legend_mastery_slings", "perk.legend_mastery_staff_stun", "perk.legend_mastery_unarmed",
+		"perk.legend_mastery_dual_wield"
+	].find(_id) != null;
 }
 
 ::NecroOrigin.bindThrallPermanently <- function ( _user, _thrall )
 {
+	if (!::NecroOrigin.isHumanThrall(_thrall) || !_user.isAlliedWith(_thrall) || !::NecroOrigin.hasRosterSpace()) return false;
 	local roster = ::World.getPlayerRoster();
-	local slotsUsed = roster.getAll().len();
-	local slotsMax = ::World.Assets.getBrothersMax();
-	::logInfo("[NecroOrigin] roster space check: " + slotsUsed + "/" + slotsMax);
-	if (slotsUsed >= slotsMax)
-	{
-		::Tactical.EventLog.log("There is no room in the company for another risen. (" + slotsUsed + "/" + slotsMax + ")");
-		return false;
-	}
-
-	if (!_thrall.getFlags().has("NecroSourceType")) return false;
 	local entityType = _thrall.getFlags().getAsInt("NecroSourceType");
 	local row = ::NecroOrigin.getRisenRow(entityType);
 	if (row == null) return false;
@@ -2876,155 +2887,68 @@
 		try { finalName = ::Const.Strings.CharacterNames[::Math.rand(0, ::Const.Strings.CharacterNames.len() - 1)]; } catch (e) {}
 	}
 
-	// Equipment: the risen zombie still wears what the unit died in - pieces
-	// broken or dropped in the fight never made it onto the corpse (a dagger
-	// through the visor leaves the harness beautifully intact). So we take
-	// the thrall's ACTUAL item instances, condition included, straight off
-	// the field zombie. The death-time record of script paths is fallback.
-	local gearInstances = [];
-	try
-	{
-		foreach (item in _thrall.getItems().getAllItems())
-		{
-			if (item == null) continue;
-			_thrall.getItems().unequip(item);
-			gearInstances.push(item);
-		}
-	}
-	catch (e) { ::logWarning("[NecroOrigin] thrall gear transfer error: " + e); }
-
-	local gear = [];
-	if (record != null && ("Gear" in record) && record.Gear != null) gear = record.Gear;
-
-	::logInfo("[NecroOrigin] binding: " + title + " type=" + entityType
-		+ " stats=" + rolled.Source
-		+ " mskill=" + (("MeleeSkill" in rolled.Attributes) ? rolled.Attributes.MeleeSkill : "?")
-		+ " gear(thrall/record)=" + gearInstances.len() + "/" + gear.len()
-		+ (isChampion ? " [CHAMPION " + keptName + "]" : ""));
-
-	// ------------------------------------------------------------------
-	// Build the company member (NgGH's charm() pattern: fresh player +
-	// purpose-built background, everything else driven by captured data).
-	// The whole assembly is TRANSACTIONAL: on any error the half-built
-	// brother is removed from the roster and the thrall gets its gear
-	// back, so a failed ritual can never leave behind a brother that
-	// poisons the roster UI or - worst of all - the next save file
-	// (that was the 3.1.1 "empty town screen + unloadable save" crash).
-	// ------------------------------------------------------------------
+	// Stage everything before touching the thrall. Any failed step, including
+	// consumption, releases the roster entry and restores the same instances.
+	local source = _thrall.getItems();
+	local plan = ::NecroOrigin.snapshotGear(source);
 	local bro = null;
-	try { bro = roster.create("scripts/entity/tactical/player"); }
-	catch (e) { bro = null; }
-	if (bro == null)
-	{
-		foreach (item in gearInstances)
-		{
-			if (item == null) continue;
-			try { _thrall.getItems().equip(item); } catch (e) {}
-		}
-		::logError("[NecroOrigin] could not create the roster entity - binding aborted, gear returned to the thrall");
-		return false;
-	}
-	bro.m.HireTime = ::Time.getVirtualTimeF();
-	bro.getFlags().add("PlayerZombie");
-	bro.getFlags().add("undead");
-	// Valid defaults FIRST, so serialisation always has proper strings
-	// even if something further down fails halfway.
-	try { bro.setName("Risen Thrall"); } catch (e) {}
-
-	local background = ::new("scripts/skills/backgrounds/necro_risen_background");
-	background.setupRisen({
-		Type = entityType,
-		Title = title,
-		Icon = ::NecroOrigin.getRisenIcon(entityType),
-		DonorBg = row.Bg,
-		IsChampion = isChampion
-	});
-	bro.getSkills().add(background);
-	try { background.buildDescription(); } catch (e) {}
-
-	local assembled = false;
+	local dest = null;
 	try
 	{
-		::NecroOrigin.setupRisenBrother(bro, background, rolled.Attributes, gearInstances, gear, isChampion, finalName, finalTitle, appearance);
-		assembled = true;
+		bro = roster.create("scripts/entity/tactical/player");
+		if (bro == null) throw "roster.create failed";
+		bro.m.HireTime = ::Time.getVirtualTimeF();
+		bro.getFlags().add("PlayerZombie");
+		bro.getFlags().add("undead");
+		bro.setName("Risen Thrall");
+		local background = ::new("scripts/skills/backgrounds/necro_risen_background");
+		background.setupRisen({
+			Type = entityType, Title = title, Icon = ::NecroOrigin.getRisenIcon(entityType),
+			DonorBg = row.Bg, IsChampion = isChampion
+		});
+		bro.getSkills().add(background);
+		dest = bro.getItems();
+		::NecroOrigin.setupRisenBrother(bro, background, rolled.Attributes, source, plan, isChampion, finalName, finalTitle, appearance);
+		::NecroOrigin.grantSignatureTraits(bro, entityType);
+		if (entityType == ::Const.EntityType.StandardBearer)
+			::NecroOrigin.grantSkill(bro, "scripts/skills/traits/necro_leading_the_horde_trait");
+
+		if (::NecroOrigin.hasPerkConst(_user, "NecroLingeringMemory") && record != null && ("Perks" in record) && record.Perks != null)
+			foreach (pid in record.Perks)
+				if (::NecroOrigin.isCombatMastery(pid)) ::NecroOrigin.grantPerkByID(bro, pid);
+
+		background.buildDescription();
+		if (source.getAllItems().len() != 0) throw "unexpected items left on thrall";
+		// Native die() removes the tactical entity. kill() would also trigger
+		// death hooks, corpse generation and loot for an already bound unit.
+		if (_thrall.die() == false) throw "thrall refused removal";
+		local stillAlive = false;
+		try { stillAlive = _thrall.isAlive(); } catch (ignored) {} // native handle may already be gone
+		if (stillAlive) throw "thrall survived removal";
 	}
 	catch (e)
 	{
-		::logError("[NecroOrigin] risen assembly failed, rolling back: " + e);
-	}
-
-	// the risen standard bearer keeps marching under its old house colours
-	if (assembled)
-	{
-		try { ::NecroOrigin.repaintBanner(bro, record); } catch (e) {}
-		// 3.3.22: name, epitaph and per-house inventory icon for the roster
-		try { ::NecroOrigin.adoptBanner(bro); } catch (e) {}
-		// 3.3.26: the craft the dead man had survives the binding too
-		try { ::NecroOrigin.grantSignatureTraits(bro, entityType); } catch (e) {}
-	}
-
-	// ... and its banner keeps rallying ranks: the roster-side Leading the
-	// Horde trait (gentler +3% per brother, brothers only)
-	if (assembled && entityType == ::Const.EntityType.StandardBearer)
-	{
-		if (::NecroOrigin.grantSkill(bro, "scripts/skills/traits/necro_leading_the_horde_trait") != null)
-			::logInfo("[NecroOrigin] leading the horde: the risen standard bearer rallies the company");
-		try { ::NecroOrigin.refreshHordeAuras(); } catch (e) {}
-	}
-
-	if (!assembled)
-	{
-		foreach (item in gearInstances)
+		::logError("[NecroOrigin] binding aborted: " + e);
+		if (bro != null)
 		{
-			if (item == null) continue;
-			try { _thrall.getItems().equip(item); } catch (e) {}
+			if (dest != null) ::NecroOrigin.restoreGear(source, dest, plan);
+			try { roster.remove(bro); } catch (err) { ::logError("[NecroOrigin] roster rollback: " + err); }
 		}
-		try { roster.remove(bro); } catch (e) { ::logError("[NecroOrigin] rollback could not remove the brother: " + e); }
-		::Tactical.EventLog.log("The ritual fails - the binding is not stable. The thrall remains yours, for now.");
 		return false;
 	}
 
-	try { background.buildDescription(); } catch (e) {}
-
-	// Tier 6 - Lingering Memory, permanent side: the risen remembers the
-	// weapon masteries of the dead man (his whole perk list is in the death
-	// record) - a Footman keeps his Shield Mastery, a Knight his mastery of
-	// the blade. Filter is deliberately generous: anything that smells of a
-	// (weapon) mastery perk counts, vanilla or Legends flavour.
-	if (::NecroOrigin.hasPerkConst(_user, "NecroLingeringMemory") && record != null && ("Perks" in record) && record.Perks != null)
-	{
-		local granted = 0;
-		foreach (pid in record.Perks)
-		{
-			if (typeof pid != "string") continue;
-			if (pid.find("mastery") == null && pid.find(".spec.") == null) continue;
-			if (::NecroOrigin.grantPerkByID(bro, pid)) granted = granted + 1;
-		}
-		if (granted > 0) ::logInfo("[NecroOrigin] lingering memory (permanent): masteries=" + granted);
-	}
-
-	// The field thrall is consumed by the binding - with a REAL killer this
-	// time: die(null, ...) could silently fail before and leave a naked
-	// thrall loitering on the field after its gear had been taken.
-	_thrall.getFlags().remove("NecroTemporaryThrall");
-	local consumed = false;
-	try { _thrall.die(_user, null, ::Const.FatalityType.None, true); consumed = true; } catch (e) {}
-	if (!consumed)
-	{
-		try { _thrall.kill(_user, null, ::Const.FatalityType.None, true); consumed = true; } catch (e) {}
-	}
-	if (!consumed) ::logWarning("[NecroOrigin] the field thrall could not be consumed after binding");
-
-	// Sanity beacon: m.Attributes must be 8 rows deep or the next save dies
-	// on this brother. If a log ever shows attributes<8 here, scream.
-	try { ::logInfo("[NecroOrigin] risen joined the roster: " + bro.getName() + ", attributes=" + bro.m.Attributes.len() + "/8"); } catch (e) {}
-
-	::Tactical.EventLog.log("A risen " + title + " joins the company for good.");
+	// From here the old entity is gone. A cosmetic or logging error must
+	// never make the caller refund an already completed ritual.
+	try { bro.onHired(); } catch (e) { ::logWarning("[NecroOrigin] onHired: " + e); }
+	try { ::NecroOrigin.repaintBanner(bro, record); } catch (e) { ::logWarning("[NecroOrigin] banner: " + e); }
+	try { ::NecroOrigin.adoptBanner(bro); } catch (e) { ::logWarning("[NecroOrigin] banner: " + e); }
+	try { ::NecroOrigin.refreshHordeAuras(); } catch (e) { ::logWarning("[NecroOrigin] horde: " + e); }
+	try { ::Tactical.EventLog.log("A risen " + title + " joins the company for good."); } catch (e) {}
 	return true;
 }
 
 // The actual assembly of a risen brother, driven by captured data only.
-::NecroOrigin.setupRisenBrother <- function ( _bro, _background, _attributes, _gearInstances, _gear, _isChampion, _keptName, _keptTitle, _appearance )
+::NecroOrigin.setupRisenBrother <- function ( _bro, _background, _attributes, _source, _plan, _isChampion, _keptName, _keptTitle, _appearance )
 {
 	_bro.m.Background = _background;
 	_bro.m.StarWeights <- []; // Legends-added member, so <- in case of an older build
@@ -3067,7 +2991,14 @@
 
 	// Perk tree, names and camp modifiers come from the donor background -
 	// done inside setupRisen()/buildPerkTree of necro_risen_background.
-	try { _background.buildPerkTree(); } catch (e) { ::logWarning("[NecroOrigin] buildPerkTree: " + e); }
+	_background.buildPerkTree();
+	if (_background.m.CustomPerkTree == null || _background.m.CustomPerkTree.len() == 0
+		|| _background.m.PerkTreeMap == null || _background.m.PerkTreeMap.len() == 0)
+		throw "missing Risen perk tree";
+	if (_bro.m.Talents.len() != ::Const.Attributes.COUNT || _bro.m.Attributes.len() != ::Const.Attributes.COUNT)
+		throw "incomplete Risen attributes";
+	foreach (values in _bro.m.Attributes)
+		if (values.len() != ::Const.XP.MaxLevelWithPerkpoints - 1) throw "incomplete level-up rolls";
 
 	// The face it had in life: hair and beard STYLES are restored from the
 	// death record (the colour goes to Rotting Flesh - it paints everything
@@ -3102,12 +3033,9 @@
 	// Legends' own undead trait: zombie appearance (green skin, zombie hair,
 	// zombify injury layers), undead voice set, undead flags, immunities,
 	// no morale, no wages, 75% XP.
-	::NecroOrigin.grantSkill(_bro, "scripts/skills/traits/legend_rotten_flesh_trait");
-
-	// Our own trait on top: the -25% "risen" attribute penalty. It is a
-	// DYNAMIC modifier (applied in onUpdate), so the base stats above stay the
-	// original living ones and every future level-up is dampened by 25% too.
-	::NecroOrigin.grantSkill(_bro, "scripts/skills/effects/necro_undead_penalty_effect");
+	if (::NecroOrigin.grantSkill(_bro, "scripts/skills/traits/legend_rotten_flesh_trait") == null
+		|| ::NecroOrigin.grantSkill(_bro, "scripts/skills/effects/necro_undead_penalty_effect") == null)
+		throw "could not add required undead traits";
 
 	// Zombie Bite perk, same as Legends hands to its own undead brothers.
 	::NecroOrigin.grantPerkConst(_bro, "LegendZombieBite");
@@ -3132,34 +3060,8 @@
 	try { if (_keptName != null && _keptName != "") _bro.setName(_keptName); } catch (e) {}
 	try { if (_keptTitle != null && _keptTitle != "") _bro.setTitle(_keptTitle); } catch (e) {}
 
-	// Equipment of the fallen unit - and nothing else. Primary source: the
-	// actual instances the thrall rose with (condition, ammo, everything).
-	// Fallback: script paths captured at its death. Never a zombie's lucky dip.
 	local items = _bro.getItems();
-	foreach (slot in [::Const.ItemSlot.Mainhand, ::Const.ItemSlot.Offhand, ::Const.ItemSlot.Head, ::Const.ItemSlot.Body, ::Const.ItemSlot.Accessory])
-	{
-		try
-		{
-			local worn = items.getItemAtSlot(slot);
-			if (worn != null) items.unequip(worn);
-		}
-		catch (e) {}
-	}
-	foreach (item in _gearInstances)
-	{
-		if (item == null) continue;
-		try { items.equip(item); }
-		catch (e) { ::logWarning("[NecroOrigin] gear instance: " + e); }
-	}
-	if (_gearInstances.len() == 0)
-	{
-		foreach (path in _gear)
-		{
-			if (path == null || path == "") continue;
-			try { items.equip(::new(path)); }
-			catch (e) { ::logWarning("[NecroOrigin] gear " + path + ": " + e); }
-		}
-	}
+	::NecroOrigin.moveGear(_source, items, _plan);
 	try { items.updateAppearance(::Const.Items.Default.PlayerRosterBodyArmorType); } catch (e) {}
 	try { items.updateAppearance(); } catch (e) {}
 
@@ -3204,7 +3106,6 @@
 	_bro.getSprite("socket").setBrush("bust_base_undead");
 	_bro.getSkills().update();
 	_bro.setHitpoints(_bro.getHitpointsMax());
-	try { _bro.onHired(); } catch (e) {}
 }
 
 // ===========================================================================
