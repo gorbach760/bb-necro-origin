@@ -346,7 +346,7 @@
 							local necro = ::NecroOrigin.findNecromancer();
 							if (necro != null && necro.isAlliedWith(_killer) && !necro.isAlliedWith(this)
 								&& ::NecroOrigin.hasPerkConst(necro, "NecroContagiousStrikes"))
-								::NecroOrigin.ContagionPending.push({ X = _tile.Coords.X, Y = _tile.Coords.Y, UID = uid });
+								::NecroOrigin.ContagionPending.push({ X = _tile.Coords.X, Y = _tile.Coords.Y, UID = uid, Type = corpse.Type });
 						}
 					}
 				}

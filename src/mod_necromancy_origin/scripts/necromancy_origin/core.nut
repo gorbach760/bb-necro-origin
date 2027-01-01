@@ -492,20 +492,20 @@
 		&& (!("NecroNoRaise" in _corpse) || !_corpse.NecroNoRaise);
 }
 
-::NecroOrigin.canRaiseTile <- function ( _tile, _uid = null )
+::NecroOrigin.canRaiseTile <- function ( _tile, _uid = null, _type = null )
 {
 	if (_tile == null || !_tile.IsEmpty || !_tile.IsCorpseSpawned || !_tile.Properties.has("Corpse")) return false;
 	local corpse = _tile.Properties.get("Corpse");
 	if (!::NecroOrigin.isRaiseableCorpse(corpse)) return false;
-	if (_uid != null && (!("NecroUID" in corpse) || corpse.NecroUID != _uid)) return false;
+	if (_uid != null && (!("NecroUID" in corpse) || corpse.NecroUID != _uid || corpse.Type != _type)) return false;
 	// Keep the Legends veto even if another mod replaced its MSU hook.
 	if (_tile.Properties.Effect != null && _tile.Properties.Effect.Type == "legend_holyflame") return false;
 	return ::MSU.Tile.canResurrectOnTile(_tile);
 }
 
-::NecroOrigin.resurrectAsThrall <- function ( _user, _tile, _uid = null )
+::NecroOrigin.resurrectAsThrall <- function ( _user, _tile, _uid = null, _type = null )
 {
-	if (!::NecroOrigin.canRaiseTile(_tile, _uid)) return null;
+	if (!::NecroOrigin.canRaiseTile(_tile, _uid, _type)) return null;
 	local original = _tile.Properties.get("Corpse");
 	local corpse = clone original;
 	local record = null;
@@ -757,7 +757,7 @@
 		if (troop != null)
 		{
 			_entity.setWorldTroop(null);
-			if (("Party" in troop) && troop.Party != null && !troop.Party.isNull())
+			if (("Party" in troop) && troop.Party != null && (!("isNull" in troop.Party) || !troop.Party.isNull()))
 				troop.Party.removeTroop(troop);
 		}
 	}
@@ -2790,9 +2790,9 @@
 	{
 		try
 		{
-			if (!("UID" in p) || p.UID == null) continue;
+			if (!("UID" in p) || p.UID == null || !("Type" in p)) continue;
 			local tile = ::Tactical.getTile(p.X, p.Y);
-			local entity = ::NecroOrigin.resurrectAsThrall(necro, tile, p.UID);
+			local entity = ::NecroOrigin.resurrectAsThrall(necro, tile, p.UID, p.Type);
 			if (entity == null) continue;
 			::NecroOrigin.finishRise(necro, entity);
 			if (tile.IsVisibleForPlayer && ::Const.Tactical.RaiseUndeadParticles.len() != 0)

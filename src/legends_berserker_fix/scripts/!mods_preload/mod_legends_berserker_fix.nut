@@ -134,10 +134,15 @@
 	// Only the dead owner's inventory can be restored without calling
 	// onEquip on a possibly expired actor. Preserve the exact bag position
 	// and the blocked off hand of two-handed weapons.
-	local putBack = function ( _source, _entry )
+	local putBack = function ( _source, _dest, _entry )
 	{
 		local item = _entry.Item;
 		if (item.getContainer() != null || item.getCurrentSlotType() != ::Const.ItemSlot.None) return;
+		// A late failure may occur after a target hook already wrote a row.
+		// Never install a second reference to the same instance.
+		foreach (container in [_source, _dest])
+			foreach (row in container.m.Items)
+				if (row.find(item) != null) return;
 		if (_source.m.Items[_entry.Slot][_entry.Index] != null) return;
 		_source.m.Items[_entry.Slot][_entry.Index] = item;
 		item.setContainer(_source);
@@ -170,7 +175,9 @@
 		foreach (row in _source.m.Items)
 			if (row.find(item) != null) throw "source still contains item";
 		ok = bag ? _dest.addToBag(item) : _dest.equip(item);
-		if (!ok || item.getContainer() == null || item.getContainer().m.Items != _dest.m.Items)
+		if (!ok || item.getContainer() == null || item.getContainer().m.Items != _dest.m.Items
+			|| item.getCurrentSlotType() == ::Const.ItemSlot.None
+			|| _dest.m.Items[item.getCurrentSlotType()].find(item) == null)
 			throw "destination refused item";
 	}
 
@@ -200,7 +207,7 @@
 				catch (e)
 				{
 					::logWarning("[Hotfix] corpse gear in slot " + entry.Slot + ": " + e);
-					try { putBack(this, entry); }
+					try { putBack(this, _other, entry); }
 					catch (err) { ::logError("[Hotfix] corpse gear rollback: " + err); }
 				}
 			}
