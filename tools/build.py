@@ -1,4 +1,4 @@
-"""Build and verify the two installable Battle Brothers ZIPs using Python 3.9+."""
+"""Build and verify the installable Battle Brothers ZIPs using Python 3.9+."""
 import argparse
 import hashlib
 import io
@@ -13,9 +13,11 @@ from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_STORED
 ROOT = Path(__file__).resolve().parents[1]
 MOD = "mod_necromancy_origin"
 FIX = "legends_berserker_fix"
+TRAINING = "mod_necromancy_training"
 PRELOAD = {
     MOD: "scripts/!mods_preload/necromancy_origin.nut",
     FIX: "scripts/!mods_preload/mod_legends_berserker_fix.nut",
+    TRAINING: "scripts/!mods_preload/necro_training.nut",
 }
 
 
@@ -65,6 +67,14 @@ def validate(name, files):
                 if not params.nframes or len(wav.readframes(params.nframes)) != params.nframes * 2:
                     raise ValueError(f"Truncated WAV: {path}")
 
+    if name == TRAINING:
+        scenario = "scripts/scenarios/tactical/necro_training_scenario.nut"
+        if scenario not in files or scenario[:-4].encode() not in files[PRELOAD[name]]:
+            raise ValueError("Training scenario is missing or not linked from the menu")
+        observer = "scripts/skills/effects/necro_training_observer.nut"
+        if observer not in files or observer[:-4].encode() not in files[scenario]:
+            raise ValueError("Training observer is missing or not attached to the drill")
+        return
     if name != MOD:
         return
     scripts = "\n".join(data.decode("utf-8-sig") for file, data in files.items() if file.endswith(".nut"))
