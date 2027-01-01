@@ -20,15 +20,16 @@ def scripts(folder):
 def read_inputs(path):
     mod = scripts(HERE.parent / "src/mod_necromancy_origin")
     fix = scripts(HERE.parent / "src/legends_berserker_fix")
+    training = scripts(HERE.parent / "src/mod_necromancy_training")
     if path is None:
-        return mod, fix, None
+        return mod, fix, training, None
     with (nullcontext(None) if path.is_dir() else ZipFile(path)) as full:
         def ref(file):
             data = ((path / file).read_bytes() if full is None
                     else full.read("necro_mod/references/" + file))
             return data.decode("utf-8-sig")
 
-        code = re.sub(r"//[^\n]*", "", "\n".join([*mod.values(), *fix.values()]))
+        code = re.sub(r"//[^\n]*", "", "\n".join([*mod.values(), *fix.values(), *training.values()]))
         paths = {p for p in re.findall(r'"(scripts/[\w/]+)"', code) if not p.endswith("/")}
         hooks = {"scripts/" + p for p in re.findall(r'mods_hookExactClass\("([\w/]+)"', code)}
         hooks.update("scripts/skills/actives/" + p for p in ("shoot_bolt", "quick_shot", "aimed_shot", "reload_bolt"))
@@ -37,7 +38,7 @@ def read_inputs(path):
         missing = []
         for script in sorted(paths | hooks | donors):
             filename = script + ".nut"
-            if filename in mod or filename in fix:
+            if filename in mod or filename in fix or filename in training:
                 continue
             for kind in ("vanilla", "legends"):
                 try:
@@ -57,6 +58,7 @@ def read_inputs(path):
             parts[name] = "\n".join(lines[start - 1:end])
 
         cfg = "vanilla/scripts/config/character.nut"
+        excerpt("corpseConfig", cfg, 132, 154)
         excerpt("attributes", cfg, 217, 261)
         excerpt("slots", cfg, 435, 455)
         excerpt("levelcap", "legends/mod_legends/hooks/config/character.nut", 1, 1)
@@ -94,11 +96,26 @@ def read_inputs(path):
         parts["cohesion"] = mod["scripts/skills/effects/necro_unnatural_cohesion_effect.nut"]
         parts["fix"] = fix["scripts/!mods_preload/mod_legends_berserker_fix.nut"]
         parts["table"] = mod["scripts/necromancy_origin/risen_data.nut"]
-        return mod, fix, parts
+        parts["protect"] = mod["scripts/ai/tactical/behaviors/necro_ai_protect_ranged.nut"]
+        parts["rescue"] = mod["scripts/ai/tactical/behaviors/necro_ai_rescue_rotation.nut"]
+        excerpt("kbCheck", "vanilla/scripts/skills/actives/knock_back.nut", 88, 147)
+        excerpt("rotationCheck", "vanilla/scripts/skills/actives/rotation.nut", 78, 98)
+        excerpt("control", "vanilla/scripts/entity/tactical/actor.nut", 416, 419)
+        excerpt("bolt", "vanilla/scripts/skills/actives/shoot_bolt.nut", 129, 147)
+        excerpt("aim", "vanilla/scripts/skills/actives/aimed_shot.nut", 128, 146)
+        excerpt("reload", "vanilla/scripts/skills/actives/reload_bolt.nut", 84, 102)
+        parts["legendsReload"] = ref("legends/mod_legends/hooks/skills/actives/reload_bolt.nut")
+        excerpt("grantPerks", "legends/mod_legends/helper/skills/perks.nut", 1, 57)
+        excerpt("grantActives", "legends/mod_legends/helper/skills/actives.nut", 1, 87)
+        parts["menu"] = ref("legends/mod_legends/hooks/states/main_menu_state.nut")
+        parts["trainingPreload"] = training["scripts/!mods_preload/necro_training.nut"]
+        parts["observer"] = training["scripts/skills/effects/necro_training_observer.nut"]
+        parts["trainingScene"] = training["scripts/scenarios/tactical/necro_training_scenario.nut"]
+        return mod, fix, training, parts
 
 
-def compile_scripts(sq, mod, fix, work):
-    for collection in (mod, fix):
+def compile_scripts(sq, mod, fix, training, work):
+    for collection in (mod, fix, training):
         for name, script in collection.items():
             unit = work / "unit.nut"
             target = work / "unit.cnut"
@@ -111,17 +128,20 @@ def compile_scripts(sq, mod, fix, work):
             if run.returncode or not target.is_file() or not target.stat().st_size:
                 error = (run.stdout + run.stderr).decode(errors="replace")
                 sys.exit(f"Ошибка компиляции {name}\n{error}")
-    print(f"Syntax OK: {len(mod)} + {len(fix)} scripts.", flush=True)
+    print(f"Syntax OK: {len(mod)} + {len(fix)} + {len(training)} scripts.", flush=True)
 
 
-def run_smoke(sq, mod, fix, work):
-    for prefix, data in [("", mod), ("hotfix", fix)]:
+def run_smoke(sq, mod, fix, training, work, parts):
+    for prefix, data in [("", mod), ("hotfix", fix), ("training", training)]:
         for path, src in data.items():
             dest = work / prefix / path
             dest.parent.mkdir(exist_ok=True, parents=True)
             dest.write_text(src, encoding="utf-8")
     scripts_to_load = [p for p in mod if p.startswith("scripts/") and "/!mods_preload/" not in p]
     smoke = (HERE / "smoke.nut").read_text(encoding="utf-8")
+    if parts is not None:
+        grants = parts.pop("grantPerks") + "\n" + parts.pop("grantActives")
+        smoke = smoke.replace("/*@grants*/", grants)
     (work / "smoke.nut").write_text(smoke.replace("/*@scripts*/", json.dumps(scripts_to_load)), encoding="utf-8")
     run = subprocess.run([sq, "smoke.nut"], cwd=work, capture_output=True, timeout=10)
     print((run.stdout + run.stderr).decode(errors="replace"), end="", flush=True)
@@ -131,6 +151,7 @@ def run_smoke(sq, mod, fix, work):
 
 def run_probes(sq, parts, work):
     src = (HERE / "cases.nut").read_text(encoding="utf-8")
+    src = src.replace("/*@training*/", (HERE / "training.nut").read_text(encoding="utf-8"))
     for name, text in parts.items():
         marker = "/*@" + name + "*/"
         if src.count(marker) != 1:
@@ -157,14 +178,14 @@ def main():
     cli.add_argument("--sq", type=Path, required=True, help="Путь к компилятору Squirrel 3.2")
     args = cli.parse_args()
     sq = str(args.sq.resolve())
-    mod, fix, parts = read_inputs(args.archive)
+    mod, fix, training, parts = read_inputs(args.archive)
     version = subprocess.run([sq, "-v"], capture_output=True, timeout=5)
     if b"Squirrel 3.2" not in version.stdout + version.stderr:
         sys.exit("Нужен Squirrel 3.2. Проверьте --sq.")
     with TemporaryDirectory(prefix="necro_check_") as folder:
         work = Path(folder)
-        compile_scripts(sq, mod, fix, work)
-        run_smoke(sq, mod, fix, work)
+        compile_scripts(sq, mod, fix, training, work)
+        run_smoke(sq, mod, fix, training, work, parts)
         if parts is not None:
             run_probes(sq, parts, work)
         else:
