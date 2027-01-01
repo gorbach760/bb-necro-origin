@@ -5,7 +5,7 @@ this.necromancy_origin_scenario <- this.inherit("scripts/scenarios/world/startin
 	{
 		this.m.ID = "scenario.necromancy_origin";
 		this.m.Name = "Necromancer";
-		this.m.Description = "[p=c][img]gfx/ui/events/event_29.png[/img][/p][p]You were run out of your home town for what came back out of the grave with you. You start alone - but you will never fight alone for long.\n\n[color=#bcad8c]Alone:[/color] Start with a single first level necromancer. If he dies, the journey ends.\n[color=#bcad8c]Raise Dead:[/color] Learn to raise corpses as mindless thralls that fight for you until the battle ends.\n[color=#bcad8c]Permanent Resurrection:[/color] Bind slain human enemies to your company for good - they keep the equipment and the trade they had in life, but all their attributes suffer and they learn slowly.\n[color=#bcad8c]Cold Welcome:[/color] Word of your craft travels fast. Any brother willing to follow a necromancer asks [color=#bcad8c]+50%[/color] coin to sign on and [color=#bcad8c]+25%[/color] heavier wages.[/p]";
+		this.m.Description = "[p=c][img]gfx/ui/events/event_29.png[/img][/p][p]You were run out of your home town for what came back out of the grave with you. You start alone - but you will never fight alone for long.\n\n[color=#bcad8c]Alone:[/color] Start with a single first level necromancer. If he dies, the journey ends.\n[color=#bcad8c]Raise Dead:[/color] Learn to raise corpses as mindless thralls that fight for you until the battle ends.\n[color=#bcad8c]Permanent Resurrection:[/color] Bind slain human enemies to your company for good - they keep their remaining gear and their former trade. Their skills suffer and they learn slowly.\n[color=#bcad8c]Cold Welcome:[/color] Word of your craft travels fast. Any brother willing to follow a necromancer asks [color=#bcad8c]+50%[/color] coin to sign on and [color=#bcad8c]+25%[/color] heavier wages.[/p]";
 		this.m.Difficulty = 3;
 		this.m.Order = 312;
 		this.m.IsFixedLook = false;
@@ -98,62 +98,67 @@ this.necromancy_origin_scenario <- this.inherit("scripts/scenarios/world/startin
 		this.World.Flags.set("IsNecromancyOrigin", true);
 	}
 
-	// REQUIRED - Legends' world_state expects the scenario to create and
-	// position the player party (all 24 Legends scenarios define this).
+	// Test every candidate at most once per pass. The original loop could
+	// wait forever on a village surrounded by water or impassable terrain.
+	function necroStartNear( _settlement, _nav, _strict )
+	{
+		local center = _settlement.getTile();
+		local terrain = this.Const.World.TerrainType;
+		local radius = _strict ? 4 : 8;
+		local candidates = [];
+		local minX = this.Math.max(2, center.SquareCoords.X - radius);
+		local minY = this.Math.max(2, center.SquareCoords.Y - radius);
+		local maxX = this.Math.min(this.Const.World.Settings.SizeX - 2, center.SquareCoords.X + radius);
+		local maxY = this.Math.min(this.Const.World.Settings.SizeY - 2, center.SquareCoords.Y + radius);
+		for (local x = minX; x <= maxX; ++x)
+		{
+			for (local y = minY; y <= maxY; ++y)
+			{
+				if (!this.World.isValidTileSquare(x, y)) continue;
+				local tile = this.World.getTileSquare(x, y);
+				if (tile.IsOccupied || tile.Type == terrain.Ocean || tile.Type == terrain.Shore) continue;
+				if (tile.getDistanceTo(center) <= (_strict ? 1 : 0)) continue;
+				if (_strict && tile.Type != terrain.Plains && tile.Type != terrain.Steppe
+					&& tile.Type != terrain.Tundra && tile.Type != terrain.Snow) continue;
+				candidates.push(tile);
+			}
+		}
+		while (candidates.len() > 0)
+		{
+			local i = this.Math.rand(0, candidates.len() - 1);
+			local tile = candidates[i];
+			candidates.remove(i);
+			local path = this.World.getNavigator().findPath(tile, center, _nav, 0);
+			if (path != null && !path.isEmpty()) return tile;
+		}
+		return null;
+	}
+
+	function necroStartTile()
+	{
+		local settlements = this.World.EntityManager.getSettlements();
+		local nav = this.World.getNavigator().createSettings();
+		nav.ActionPointCosts = this.Const.World.TerrainTypeNavCost_Flat;
+		foreach (village in settlements)
+		{
+			if (village.isMilitary() || village.isIsolatedFromRoads() || village.getSize() != 1) continue;
+			local tile = this.necroStartNear(village, nav, true);
+			if (tile != null) return tile;
+		}
+		// Unusual maps may have no connected small village at all. Keep a
+		// route to a settlement even when relaxing terrain and distance.
+		foreach (settlement in settlements)
+		{
+			local tile = this.necroStartNear(settlement, nav, false);
+			if (tile != null) return tile;
+		}
+		return null;
+	}
+
 	function onSpawnPlayer()
 	{
-		local randomVillage;
-
-		for( local i = 0; i != this.World.EntityManager.getSettlements().len(); i = i )
-		{
-			randomVillage = this.World.EntityManager.getSettlements()[i];
-
-			if (!randomVillage.isMilitary() && !randomVillage.isIsolatedFromRoads() && randomVillage.getSize() == 1)
-			{
-				break;
-			}
-
-			i = ++i;
-		}
-
-		local randomVillageTile = randomVillage.getTile();
-		local navSettings = this.World.getNavigator().createSettings();
-	navSettings.ActionPointCosts = this.Const.World.TerrainTypeNavCost_Flat;
-
-		do
-		{
-			local x = this.Math.rand(this.Math.max(2, randomVillageTile.SquareCoords.X - 4), this.Math.min(this.Const.World.Settings.SizeX - 2, randomVillageTile.SquareCoords.X + 4));
-			local y = this.Math.rand(this.Math.max(2, randomVillageTile.SquareCoords.Y - 4), this.Math.min(this.Const.World.Settings.SizeY - 2, randomVillageTile.SquareCoords.Y + 4));
-
-			if (!this.World.isValidTileSquare(x, y))
-			{
-			}
-			else
-			{
-				local tile = this.World.getTileSquare(x, y);
-
-				if (tile.Type == this.Const.World.TerrainType.Ocean || tile.Type == this.Const.World.TerrainType.Shore || tile.IsOccupied)
-				{
-				}
-				else if (tile.getDistanceTo(randomVillageTile) <= 1)
-				{
-				}
-				else if (tile.Type != this.Const.World.TerrainType.Plains && tile.Type != this.Const.World.TerrainType.Steppe && tile.Type != this.Const.World.TerrainType.Tundra && tile.Type != this.Const.World.TerrainType.Snow)
-				{
-				}
-				else
-				{
-					local path = this.World.getNavigator().findPath(tile, randomVillageTile, navSettings, 0);
-
-					if (!path.isEmpty())
-					{
-						randomVillageTile = tile;
-						break;
-					}
-				}
-			}
-		}
-		while (1);
+		local randomVillageTile = this.necroStartTile();
+		if (randomVillageTile == null) throw "[NecroOrigin] No reachable starting tile near any settlement";
 
 		// Relations: default Neutral everywhere (noble houses, settlements and
 		// city-states alike), exactly like New Company / Tutorial - the price

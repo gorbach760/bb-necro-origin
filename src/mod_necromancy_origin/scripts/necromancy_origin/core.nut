@@ -3217,26 +3217,13 @@
 // every world map show and once at campaign creation.
 // ===========================================================================
 
-::NecroOrigin.EconApplied <- false;
-
 ::NecroOrigin.applyEconomicModifiers <- function ()
 {
+	if (!::NecroOrigin.isOriginActive()) return;
 	try
 	{
-		local ours = ::World.Flags != null && ::World.Flags.get("IsNecromancyOrigin");
-		if (ours)
-		{
-			::World.Assets.m.HiringCostMult = 1.5;
-			::World.Assets.m.DailyWageMult = 1.25;
-			::NecroOrigin.EconApplied = true;
-		}
-		else if (::NecroOrigin.EconApplied)
-		{
-			// another campaign in the same session - put the knobs back
-			::World.Assets.m.HiringCostMult = 1.0;
-			::World.Assets.m.DailyWageMult = 1.0;
-			::NecroOrigin.EconApplied = false;
-		}
+		::World.Assets.m.HiringCostMult = 1.5;
+		::World.Assets.m.DailyWageMult = 1.25;
 	}
 	catch (e) { ::logWarning("[NecroOrigin] applyEconomicModifiers: " + e); }
 }

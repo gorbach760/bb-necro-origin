@@ -432,9 +432,7 @@
 
 // The tax collectors of the origin: asset_manager does not serialise
 // HiringCostMult/DailyWageMult, so re-apply them whenever the world map
-// comes up. applyEconomicModifiers checks the campaign flag itself and
-// restores 1.0/1.0 if another campaign is running, so other scenarios are
-// never affected even in the same session.
+// comes up. Never write into another campaign's assets.
 ::mods_hookExactClass("states/world_state", function ( o )
 {
 	if (!("onShow" in o)) return;
