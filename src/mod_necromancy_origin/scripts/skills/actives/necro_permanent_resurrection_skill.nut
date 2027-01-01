@@ -126,15 +126,7 @@ this.necro_permanent_resurrection_skill <- this.inherit("scripts/skills/skill", 
 	// (including modifiers) if the engine or a third-party hook vetoes binding.
 	function use( _targetTile, _forFree = false )
 	{
-		local user = this.getContainer().getActor();
-		local ap = user.getActionPoints(), fatigue = user.getFatigue();
-		local ok = this.skill.use(_targetTile, _forFree);
-		if (!ok && !_forFree)
-		{
-			if (user.getActionPoints() != ap) user.setActionPoints(ap);
-			if (user.getFatigue() != fatigue) user.setFatigue(fatigue);
-		}
-		return ok;
+		return ::NecroOrigin.useRitual(this, _targetTile, _forFree);
 	}
 
 	function onUse( _user, _targetTile )

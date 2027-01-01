@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // Necromancy Origin - runtime logic.
 //
-// Temporary thralls are made via Legends'/vanilla ::Tactical.Entities.onResurrect,
-// exactly like legend_raise_undead_skill.nut does.
+// Temporary thralls use the engine's spawnEntity and onResurrected steps,
+// with late corpse removal and animation after equipment and bonuses.
 //
 // Permanent binding follows the pattern of NgGH's Magic Concept
 // (nggh_mod_charm_captive_spell.nut -> Const.CharmedUtilities.setup): a fresh
@@ -259,27 +259,20 @@
 
 ::NecroOrigin.findCorpseRecord <- function ( _thrall )
 {
-	if (_thrall == null) return null;
+	if (_thrall == null || !_thrall.getFlags().has("NecroCorpseUID")) return null;
+	local uid = _thrall.getFlags().get("NecroCorpseUID");
+	// A tile can be reused. A type can belong to dozens of different people.
+	return typeof uid == "string" && uid in ::NecroOrigin.CorpseData ? ::NecroOrigin.CorpseData[uid] : null;
+}
 
-	foreach (flag in ["NecroCorpseUID", "NecroCorpseTile"])
-	{
-		if (!_thrall.getFlags().has(flag)) continue;
-		local key = _thrall.getFlags().get(flag);
-		if (typeof key == "string" && key in ::NecroOrigin.CorpseData)
-			return ::NecroOrigin.CorpseData[key];
-	}
-
-	// Last resort: match on the type we stored when the thrall was raised.
-	if (_thrall.getFlags().has("NecroSourceType"))
-	{
-		local t = _thrall.getFlags().getAsInt("NecroSourceType");
-		foreach (key, record in ::NecroOrigin.CorpseData)
-		{
-			if (("Type" in record) && record.Type == t) return record;
-		}
-	}
-
-	return null;
+::NecroOrigin.resetBattle <- function ()
+{
+	::NecroOrigin.PermUsedThisCombat = {};
+	::NecroOrigin.SoulRipUsedThisCombat = {};
+	::NecroOrigin.CorpseData = {};
+	::NecroOrigin.StagedGear = {};
+	::NecroOrigin.ContagionPending = [];
+	::NecroOrigin.BattleStartWeapons = {};
 }
 
 // Vanilla-style random talents: _num picks of 1-3 stars (60/30/10), each in
@@ -479,51 +472,97 @@
 	catch (e) { ::logWarning("[NecroOrigin] soul rip smoke: " + e); }
 }
 
-::NecroOrigin.resurrectAsThrall <- function ( _user, _tile )
+::NecroOrigin.useRitual <- function ( _skill, _targetTile, _forFree )
 {
+	local user = _skill.getContainer().getActor();
+	local ap = user.getActionPoints(), fatigue = user.getFatigue();
+	local ok = _skill.skill.use(_targetTile, _forFree);
+	if (!ok && !_forFree)
+	{
+		if (user.getActionPoints() != ap) user.setActionPoints(ap);
+		if (user.getFatigue() != fatigue) user.setFatigue(fatigue);
+	}
+	return ok;
+}
+
+::NecroOrigin.isRaiseableCorpse <- function ( _corpse )
+{
+	return _corpse != null && ("IsResurrectable" in _corpse) && _corpse.IsResurrectable
+		&& ("Type" in _corpse) && _corpse.Type != null && _corpse.Type != ""
+		&& (!("NecroNoRaise" in _corpse) || !_corpse.NecroNoRaise);
+}
+
+::NecroOrigin.canRaiseTile <- function ( _tile, _uid = null )
+{
+	if (_tile == null || !_tile.IsEmpty || !_tile.IsCorpseSpawned || !_tile.Properties.has("Corpse")) return false;
 	local corpse = _tile.Properties.get("Corpse");
-	if (corpse == null) return null;
+	if (!::NecroOrigin.isRaiseableCorpse(corpse)) return false;
+	if (_uid != null && (!("NecroUID" in corpse) || corpse.NecroUID != _uid)) return false;
+	// Keep the Legends veto even if another mod replaced its MSU hook.
+	if (_tile.Properties.Effect != null && _tile.Properties.Effect.Type == "legend_holyflame") return false;
+	return ::MSU.Tile.canResurrectOnTile(_tile);
+}
 
-	// a soul-ripped husk stays down (3.3.46) - belt and braces next to the
-	// skill's own target check, covers the contagion rise queue as well
-	if (("NecroNoRaise" in corpse) && corpse.NecroNoRaise) return null;
-
-	// Note raised perks for the "Lingering Memory" perk (from the death record).
+::NecroOrigin.resurrectAsThrall <- function ( _user, _tile, _uid = null )
+{
+	if (!::NecroOrigin.canRaiseTile(_tile, _uid)) return null;
+	local original = _tile.Properties.get("Corpse");
+	local corpse = clone original;
 	local record = null;
 	if (("NecroUID" in corpse) && corpse.NecroUID != null && (corpse.NecroUID in ::NecroOrigin.CorpseData))
 		record = ::NecroOrigin.CorpseData[corpse.NecroUID];
 
 	corpse.Faction = _user.getFaction();
-	if (corpse.Faction == ::Const.Faction.Player)
-		corpse.Faction = ::Const.Faction.PlayerAnimals;
+	if (corpse.Faction == ::Const.Faction.Player) corpse.Faction = ::Const.Faction.PlayerAnimals;
 
-	// The rise is staged BY HAND (3.3.48, master's review: thralls
-	// "reassembled in mid-air", clothes blinking in before the head had a
-	// brush). The engine's onResurrect spawns the shell and HAMMERS
-	// riseFromGround() straight away, returning control only afterwards -
-	// so every mutation of ours below (gear, banner, bonuses, naming)
-	// dirtied sprites WHILE the render animation was already running, and
-	// the husk climbed out of its grave in pieces. Here the engine's own
-	// steps (corpse removal, spawn, onResurrected) run first, every
-	// mutation below lands on an earth-quiet shell, and the CALLER fires
-	// e.riseFromGround() only after the whole thrall package is on - one
-	// clean climb out of the ground, exactly like the vanilla necromancer.
-	::Tactical.Entities.removeCorpse(corpse.Tile);
-	corpse.Tile.clear(::Const.Tactical.DetailFlag.Corpse);
-	corpse.Tile.Properties.remove("Corpse");
-	corpse.Tile.Properties.remove("IsSpawningFlies");
-	::Const.Movement.AnnounceDiscoveredEntities = false;
+	// Keep the original corpse, its faction and its registry entry intact until
+	// the new entity has accepted the equipment and finished onResurrected.
+	local source = ("Items" in corpse) ? corpse.Items : null;
+	local plan = source == null ? [] : ::NecroOrigin.snapshotGear(source);
+	local announce = ::Const.Movement.AnnounceDiscoveredEntities;
 	local e = null;
-	try { e = ::Tactical.spawnEntity(corpse.Type, corpse.Tile.Coords.X, corpse.Tile.Coords.Y); }
-	catch (ex) { e = null; }
-	::Const.Movement.AnnounceDiscoveredEntities = true;
-	if (e == null) return null;
-	try { e.onResurrected(corpse); } catch (e0) {}
+	try
+	{
+		::Const.Movement.AnnounceDiscoveredEntities = false;
+		e = ::Tactical.spawnEntity(corpse.Type, _tile.Coords.X, _tile.Coords.Y);
+		::Const.Movement.AnnounceDiscoveredEntities = announce;
+		if (e == null) return null;
+		// Vanilla zombie.onResurrected calls pickupMeleeWeaponAndShield.
+		// The pickup guard must see this flag before that callback runs.
+		e.getFlags().set("NecroTemporaryThrall", true);
+		e.getFlags().set("undead", true);
+		if (e.onResurrected(corpse) == false) throw "onResurrected rejected the corpse";
+		foreach (entry in plan)
+			if (!::NecroOrigin.hasItem(e.getItems(), entry.Item) || ::NecroOrigin.hasItem(source, entry.Item))
+				throw "corpse equipment transfer incomplete";
+		if (!_tile.Properties.has("Corpse") || _tile.Properties.get("Corpse") != original)
+			throw "corpse changed during resurrection";
+		::Tactical.Entities.removeCorpse(_tile);
+		_tile.Properties.remove("Corpse");
+	}
+	catch (err)
+	{
+		::Const.Movement.AnnounceDiscoveredEntities = announce;
+		::logWarning("[NecroOrigin] resurrection aborted: " + err);
+		if (e != null)
+		{
+			try { if (source != null) ::NecroOrigin.restoreGear(source, e.getItems(), plan); }
+			catch (ex) { ::logError("[NecroOrigin] corpse rollback: " + ex); }
+			try { e.die(); } catch (ex) { ::logError("[NecroOrigin] could not remove failed summon: " + ex); }
+		}
+		return null;
+	}
 
-	e.getSprite("socket").setBrush(_user.getSprite("socket").getBrush().Name);
-	e.getFlags().set("NecroTemporaryThrall", true);
-	e.getFlags().set("undead", true);
+	try { _tile.clear(::Const.Tactical.DetailFlag.Corpse); _tile.Properties.remove("IsSpawningFlies"); }
+	catch (err) { ::logWarning("[NecroOrigin] corpse visuals: " + err); }
+	try { e.getSprite("socket").setBrush(_user.getSprite("socket").getBrush().Name); } catch (err) {}
+	try { ::NecroOrigin.finishRaisedThrall(_user, _tile, e, corpse, record); }
+	catch (err) { ::logWarning("[NecroOrigin] thrall details: " + err); }
+	return e;
+}
 
+::NecroOrigin.finishRaisedThrall <- function ( _user, _tile, e, corpse, record )
+{
 	// Tag the thrall with everything Permanent Resurrection needs to identify
 	// what it used to be. The resurrected entity itself is a generic zombie -
 	// it knows nothing about the unit that died.
@@ -620,10 +659,16 @@
 	if (record != null && ("Slots" in record) && record.Slots != null && ("Ranged" in record.Slots))
 		e.getFlags().set("NecroArcher", true);
 
-	e.getFlags().set("NecroCorpseTile", "T" + _tile.Coords.X + "_" + _tile.Coords.Y);
-
 	::logInfo("[NecroOrigin] thrall raised: type=" + sourceType + " uid=" + (("NecroUID" in corpse) ? corpse.NecroUID : "?") + (smart ? " brains" : " dumb"));
-	return e;
+}
+
+// These run only after the corpse has been consumed. An optional perk or
+// visual hook must not invalidate a summon that is already on the field.
+::NecroOrigin.finishRise <- function ( _user, _entity )
+{
+	try { ::NecroOrigin.applyTemporaryBonuses(_user, _entity); }
+	catch (e) { ::logWarning("[NecroOrigin] thrall bonuses: " + e); }
+	try { _entity.riseFromGround(); } catch (e) { ::logWarning("[NecroOrigin] rise animation: " + e); }
 }
 
 // Soul Rip (tier 5, 3.3.36) helpers. The risen table doubles as the mod's
@@ -2764,17 +2809,11 @@
 	{
 		try
 		{
+			if (!("UID" in p) || p.UID == null) continue;
 			local tile = ::Tactical.getTile(p.X, p.Y);
-			if (tile == null) continue;
-			if (!tile.IsEmpty) continue;
-			if (!tile.Properties.has("Corpse") || tile.Properties.get("Corpse") == null) continue;
-
-			local entity = ::NecroOrigin.resurrectAsThrall(necro, tile);
+			local entity = ::NecroOrigin.resurrectAsThrall(necro, tile, p.UID);
 			if (entity == null) continue;
-
-			::NecroOrigin.applyTemporaryBonuses(necro, entity);
-			// one clean climb out of the ground, package complete (3.3.48)
-			try { entity.riseFromGround(); } catch (e) {}
+			::NecroOrigin.finishRise(necro, entity);
 			if (tile.IsVisibleForPlayer && ::Const.Tactical.RaiseUndeadParticles.len() != 0)
 			{
 				foreach (fx in ::Const.Tactical.RaiseUndeadParticles)

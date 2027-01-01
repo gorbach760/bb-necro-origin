@@ -52,40 +52,23 @@ this.necro_raise_dead_skill <- this.inherit("scripts/skills/skill", {
 
 	function onVerifyTarget( _originTile, _targetTile )
 	{
-		if (!this.skill.onVerifyTarget(_originTile, _targetTile)) return false;
-		if (!this.MSU.Tile.canResurrectOnTile(_targetTile)) return false;
-		if (!_targetTile.IsEmpty) return false;
-		// A soul-ripped husk rose once already - there is no soul left in
-		// the shell to tear back (3.3.46, master's order: killed converts
-		// must stay down; Raise Dead refuses their corpses)
-		if (_targetTile.Properties.has("Corpse"))
-		{
-			local corpse = _targetTile.Properties.get("Corpse");
-			if (corpse != null && ("NecroNoRaise" in corpse) && corpse.NecroNoRaise) return false;
-		}
-		return true;
+		return this.skill.onVerifyTarget(_originTile, _targetTile) && ::NecroOrigin.canRaiseTile(_targetTile);
+	}
+
+	function use( _targetTile, _forFree = false )
+	{
+		return ::NecroOrigin.useRitual(this, _targetTile, _forFree);
 	}
 
 	function onUse( _user, _targetTile )
 	{
-		// Errors are refunded instead of being let loose on the script VM
-		// mid-battle (a hard error here can break UI state for the session).
-		try
-		{
-			::NecroOrigin.playRaiseEffects(this, _user, _targetTile, "raises the dead");
-			local entity = ::NecroOrigin.resurrectAsThrall(_user, _targetTile);
-			if (entity == null) return false;
-			::NecroOrigin.applyTemporaryBonuses(_user, entity);
-			// the shell climbs out of its grave ONLY now that it wears the
-			// full thrall package (3.3.48 - mutations mid-rise made it
-			// reassemble in pieces in the air)
-			try { entity.riseFromGround(); } catch (e) {}
-			return true;
-		}
-		catch (e)
-		{
-			::logWarning("[NecroOrigin] raise dead error: " + e);
-			return false;
-		}
+		local entity = null;
+		try { entity = ::NecroOrigin.resurrectAsThrall(_user, _targetTile); }
+		catch (e) { ::logWarning("[NecroOrigin] raise dead error: " + e); }
+		if (entity == null) return false;
+		try { ::NecroOrigin.playRaiseEffects(this, _user, _targetTile, "raises the dead"); }
+		catch (e) { ::logWarning("[NecroOrigin] raise visuals: " + e); }
+		::NecroOrigin.finishRise(_user, entity);
+		return true;
 	}
 });

@@ -88,6 +88,16 @@
 // ---------------------------------------------------------------------------
 ::mods_hookExactClass("entity/tactical/actor", function ( o )
 {
+	if ("pickupMeleeWeaponAndShield" in o)
+	{
+		local pickup = o.pickupMeleeWeaponAndShield;
+		o.pickupMeleeWeaponAndShield = function ( _tile )
+		{
+			if (::NecroOrigin.isOriginActive() && this.getFlags().has("NecroTemporaryThrall")) return;
+			return pickup(_tile);
+		}
+	}
+
 	local onDeath = o.onDeath;
 	o.onDeath = function ( _killer, _skill, _tile, _fatalityType )
 	{
@@ -257,23 +267,6 @@
 
 		onDeath(_killer, _skill, _tile, _fatalityType);
 
-		// Contagious Strikes, queue half: an enemy slain by one of our
-		// temporary thralls is marked to rise as a temporary thrall itself
-		// at the start of the next round (processed on the round change).
-		try
-		{
-			if (_tile != null && _killer != null && _killer.getFlags().has("NecroTemporaryThrall"))
-			{
-				local necro = ::NecroOrigin.findNecromancer();
-				if (necro != null && ::NecroOrigin.hasPerkConst(necro, "NecroContagiousStrikes"))
-				{
-					::NecroOrigin.ContagionPending.push({ X = _tile.Coords.X, Y = _tile.Coords.Y });
-					::logInfo("[NecroOrigin] contagion pending at " + _tile.Coords.X + "," + _tile.Coords.Y);
-				}
-			}
-		}
-		catch (e) { ::logWarning("[NecroOrigin] contagion check: " + e); }
-
 		// -------------------------------------------------------------------
 		// A risen thrall that falls again is STILL the man he used to be
 		// (3.3.46, master's bug report): the tactical entity the horde
@@ -337,21 +330,24 @@
 					Attributes = attributes,
 					Appearance = appearance
 				};
-				// Tile key as well: survives the corpse table being replaced.
-				::NecroOrigin.CorpseData["T" + _tile.Coords.X + "_" + _tile.Coords.Y] <- ::NecroOrigin.CorpseData[uid];
-
 				if (_tile.Properties.has("Corpse"))
 				{
 					local corpse = _tile.Properties.get("Corpse");
-					try
+					if (corpse != null)
 					{
 						corpse.NecroUID <- uid;
 						corpse.NecroPerks <- perks;
-					}
-					catch (e)
-					{
-						corpse.NecroUID = uid;
-						corpse.NecroPerks = perks;
+						// A dying actor may still occupy this tile. Verify occupancy,
+						// identity and the MSU veto again when the next round starts.
+						if (_killer != null && _killer.getFlags().has("NecroTemporaryThrall")
+							&& !this.isAlliedWith(_killer) && !this.getFlags().has("NecroSoulRipped")
+							&& ::NecroOrigin.isRaiseableCorpse(corpse))
+						{
+							local necro = ::NecroOrigin.findNecromancer();
+							if (necro != null && necro.isAlliedWith(_killer) && !necro.isAlliedWith(this)
+								&& ::NecroOrigin.hasPerkConst(necro, "NecroContagiousStrikes"))
+								::NecroOrigin.ContagionPending.push({ X = _tile.Coords.X, Y = _tile.Coords.Y, UID = uid });
+						}
 					}
 				}
 
@@ -379,6 +375,18 @@
 		{
 			try { ::NecroOrigin.refreshHordeAuras(); } catch (e) {}
 		}
+	}
+});
+
+// No generic scavenging by our temporary thralls. Reclaiming a dead
+// fighter's own equipment is handled separately by Sharing the Brains.
+::mods_hookExactClass("ai/tactical/behaviors/ai_pickup_weapon", function ( o )
+{
+	local onEvaluate = o.onEvaluate;
+	o.onEvaluate = function ( _entity )
+	{
+		if (::NecroOrigin.isOriginActive() && _entity.getFlags().has("NecroTemporaryThrall")) return ::Const.AI.Behavior.Score.Zero;
+		return onEvaluate(_entity);
 	}
 });
 
@@ -457,12 +465,7 @@
 	local onBattleEnded = o.onBattleEnded;
 	o.onBattleEnded = function ()
 	{
-		::NecroOrigin.PermUsedThisCombat = {};
-		::NecroOrigin.SoulRipUsedThisCombat = {};
-		::NecroOrigin.CorpseData = {};
-		::NecroOrigin.StagedGear = {};
-		::NecroOrigin.ContagionPending = [];
-		::NecroOrigin.BattleStartWeapons = {};
+		::NecroOrigin.resetBattle();
 		onBattleEnded();
 	}
 
@@ -476,13 +479,8 @@
 		}
 		if (_round == 1)
 		{
-			// once-per-battle gates re-arm with every NEW battle, not only
-			// when one cleanly ENDS (3.3.45, master's bug report): loading
-			// a save made BEFORE the fight never runs onBattleEnded, so
-			// the old flags leaked into the fresh battle and the master
-			// was told "Already used this battle" on the very first cast
-			::NecroOrigin.PermUsedThisCombat = {};
-			::NecroOrigin.SoulRipUsedThisCombat = {};
+			// Reloading a pre-battle save can bypass onBattleEnded entirely.
+			::NecroOrigin.resetBattle();
 			// the battlefield memory wakes with the battle - but only for an
 			// awakened master: no Sharing the Brains, no memory (dumb thralls
 			// fight bare-handed like any vanilla zombie, so there is nothing
