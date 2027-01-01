@@ -111,7 +111,7 @@
 // memory taking root). Temporary thralls wear no craft; the only signature
 // awake on a thrall is the Standard Bearer's Leading the Horde (tier-6,
 // banner in hands). The table:
-//   Swordmaster -> One With the Sword (10% of melee damage slips past armor)
+//   Swordmaster -> One With the Sword (15% of melee damage slips past armor)
 //   Assassin    -> Hardened Skin (35% less damage taken from ranged weapons)
 // More dead trades can join the table the same way - one line each.
 // ---------------------------------------------------------------------------
@@ -673,6 +673,12 @@
 
 // Soul Rip (tier 5, 3.3.36) helpers. The risen table doubles as the mod's
 // own maintained list of human entity types - only those can be ripped.
+::NecroOrigin.canRipSoul <- function ( _user, _entity )
+{
+	return _entity != null && _entity.isAlive() && !_entity.isDying() && !_entity.isAlliedWith(_user)
+		&& !(_user.getID() in ::NecroOrigin.SoulRipUsedThisCombat) && ::NecroOrigin.isSoulRipHuman(_entity);
+}
+
 ::NecroOrigin.isSoulRipHuman <- function ( _entity )
 {
 	if (_entity == null || _entity.getFlags().has("undead") || _entity.getFlags().has("NecroSoulRipped")) return false;
@@ -726,33 +732,46 @@
 ::NecroOrigin.convertToThrall <- function ( _user, _entity )
 {
 	local livingType = _entity.getType();
-	// World-map bookkeeping BEFORE the flip, exactly what a real death does
-	// (actor.nut onDeath/onRetreat): a tactical entity is struck off its
-	// world party's troop roster only when it DIES or FLEES. A soul-ripped
-	// convert does neither - and in 3.3.36 a barbarian camp kept the
-	// converted pillager as a surviving garrison unit because of it. Strike
-	// him off by hand; no corpse is spawned anywhere in this flow.
-	local wt = null;
-	try { wt = _entity.getWorldTroop(); } catch (e) { wt = null; }
-	if (wt != null)
+	local oldFaction = _entity.getFaction();
+	local faction = _user.getFaction();
+	if (faction == ::Const.Faction.Player) faction = ::Const.Faction.PlayerAnimals;
+	local flags = _entity.getFlags();
+	local skills = _entity.getSkills();
+	local mark = ::new("scripts/skills/effects/necro_soul_ripped_effect");
+	if (mark == null) throw "missing Soul-Ripped effect";
+	local archer = ::NecroOrigin.isCarryingRanged(_entity);
+	local troop = null;
+	try { troop = _entity.getWorldTroop(); } catch (e) {}
+
+	// A rejected skill or faction change must leave the original party and
+	// the target intact. Remove the world troop only once both have worked.
+	try
 	{
-		if (("Party" in wt) && wt.Party != null)
+		if (skills.add(mark) == false) throw "Soul-Ripped effect rejected";
+		if (_entity.setFaction(faction) == false || _entity.getFaction() != faction) throw "faction change rejected";
+		flags.set("NecroTemporaryThrall", true);
+		flags.set("NecroSoulRipped", true);
+		flags.set("NecroLivingType", livingType);
+		flags.set("undead", true);
+		if (archer) flags.set("NecroArcher", true);
+		if (troop != null)
 		{
-			try { if (!wt.Party.isNull()) wt.Party.removeTroop(wt); } catch (e) {}
+			_entity.setWorldTroop(null);
+			if (("Party" in troop) && troop.Party != null && !troop.Party.isNull())
+				troop.Party.removeTroop(troop);
 		}
-		_entity.setWorldTroop(null);
+	}
+	catch (e)
+	{
+		try { if (troop != null && _entity.getWorldTroop() == null) _entity.setWorldTroop(troop); } catch (err) { ::logError("[NecroOrigin] troop rollback: " + err); }
+		foreach (key in ["NecroTemporaryThrall", "NecroSoulRipped", "NecroLivingType", "NecroArcher", "undead"])
+			if (flags.has(key)) flags.remove(key);
+		try { if (_entity.getFaction() != oldFaction) _entity.setFaction(oldFaction); } catch (err) { ::logError("[NecroOrigin] faction rollback: " + err); }
+		try { skills.remove(mark); } catch (err) { ::logWarning("[NecroOrigin] effect rollback: " + err); }
+		throw e;
 	}
 
-	local f = _user.getFaction();
-	if (f == ::Const.Faction.Player) f = ::Const.Faction.PlayerAnimals;
-	_entity.setFaction(f);
 	try { _entity.getSprite("socket").setBrush(_user.getSprite("socket").getBrush().Name); } catch (e) {}
-	_entity.getFlags().set("NecroTemporaryThrall", true);
-	_entity.getFlags().set("NecroSoulRipped", true);
-	_entity.getFlags().set("NecroLivingType", livingType);
-	if (::NecroOrigin.isCarryingRanged(_entity)) _entity.getFlags().set("NecroArcher", true);
-	_entity.getFlags().set("undead", true);
-
 	// the grave shows on him (3.3.37 / 3.3.38 - master's order: a soul-ripped
 	// body turns undead LOOKING and SOUNDING too, exactly the raised-thrall
 	// package - Rotting Flesh rot over his own face and hair, undead voice)
@@ -816,7 +835,6 @@
 	}
 	catch (e) { ::logWarning("[NecroOrigin] soul rip hp swap: " + e); }
 
-	_entity.getSkills().add(this.new("scripts/skills/effects/necro_soul_ripped_effect"));
 	try { _entity.getSkills().update(); } catch (e) {}
 
 	// Full thrall package perks and all (3.3.44, master's order): Greater
@@ -834,8 +852,12 @@
 		_entity.setHitpoints(_entity.getHitpointsMax());
 	}
 	catch (e) {}
-	_entity.setDirty(true);
+	try { _entity.setDirty(true); } catch (e) {}
+	return _entity;
+}
 
+::NecroOrigin.checkSoulRipVictory <- function ()
+{
 	// if the last hostile just changed sides, the battle is over - and it
 	// is a VICTORY, even when nothing technically died yet (3.3.37)
 	try
@@ -845,8 +867,6 @@
 		::Tactical.Entities.checkCombatFinished();
 	}
 	catch (e) {}
-	::logInfo("[NecroOrigin] soul rip conversion: " + _entity.getName() + " type=" + _entity.getType());
-	return _entity;
 }
 
 // Paint the soul-ripped husk with the exact Rotting Flesh recipe the
@@ -3378,7 +3398,7 @@
 	// for the living to rob. necro_ai_pickup_gear stays in the mod,
 	// simply never installed.
 
-	
+
 
 	// Bodyguard drill: every awakened thrall keeps an eye on allied
 	// bow/crossbow wielders and shoves an intruder off with a shield -

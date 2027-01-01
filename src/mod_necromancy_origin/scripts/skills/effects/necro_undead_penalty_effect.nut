@@ -21,7 +21,7 @@ this.necro_undead_penalty_effect <- this.inherit("scripts/skills/skill", {
 	{
 		this.m.ID = "effects.necro_undead_penalty";
 		this.m.Name = "Risen";
-		this.m.Description = "Brought back from the dead and bound to a necromancer's will. The flesh obeys, but a shade slower than it did in life. Its hide is tougher than a living man's, and it knows no fear, hunger or pay - but the grave keeps its toll: the sharper the bladesman the dead man was in life, the duller the edge that comes back. Skills dulled, body hardened.";
+		this.m.Description = "Brought back from the dead and bound to a necromancer's will. The flesh obeys, but a shade slower than it did in life. Its hide is tougher than a living man's. It knows no fear and draws no pay, though it still consumes provisions. The sharper the bladesman was in life, the duller the edge that comes back.";
 		this.m.Icon = "ui/traits/rotting_flesh_trait.png";
 		this.m.Type = this.Const.SkillType.Trait;
 		this.m.Order = this.Const.SkillOrder.Trait;

@@ -84,66 +84,54 @@ this.necro_soul_rip_skill <- this.inherit("scripts/skills/skill", {
 		if (!this.skill.onVerifyTarget(_originTile, _targetTile)) return false;
 		if (!_targetTile.IsOccupiedByActor) return false;
 
-		local target = _targetTile.getEntity();
-		if (target == null || !target.isAlive()) return false;
-		if (target.isAlliedWith(this.getContainer().getActor())) return false;
-		if (!::NecroOrigin.isSoulRipHuman(target)) return false;
-		return true;
+		return ::NecroOrigin.canRipSoul(this.getContainer().getActor(), _targetTile.getEntity());
+	}
+
+	function use( _targetTile, _forFree = false )
+	{
+		return ::NecroOrigin.useRitual(this, _targetTile, _forFree);
 	}
 
 	function onUse( _user, _targetTile )
 	{
-		// Errors are refunded instead of being let loose on the script VM
-		// mid-battle (a hard error here can break UI state for the session).
+		local target = _targetTile.getEntity();
+		if (!::NecroOrigin.canRipSoul(_user, target)) return false;
+		local cur = _user.getHitpoints();
+		local left = target.getHitpoints() - this.Math.floor(target.getHitpointsMax() * 0.95);
 		try
 		{
-			local target = _targetTile.getEntity();
-			if (target == null) return false;
-
-			// the blood price first: 80% of the caster's CURRENT hitpoints
-			// (can never self-kill - 20% of current always remains)
-			local cur = _user.getHitpoints();
-			local selfDmg = this.Math.floor(cur * 0.8);
-			if (selfDmg > 0)
-			{
-				_user.setHitpoints(this.Math.max(1, cur - selfDmg));
-				_user.setDirty(true);
-			}
-
-			::NecroOrigin.playSoulRipEffects(this, _user, _targetTile);
-
-			// the rip: 95% of the victim's MAXIMUM hitpoints, no armor,
-			// no hitchance - a soul does not dodge
-			local dmg = this.Math.floor(target.getHitpointsMax() * 0.95);
-			local left = target.getHitpoints() - dmg;
-
-			if (left > 0)
-			{
-				// the victim endures, gutted but still his own man - and it
-				// HURT (3.3.38): his own damage grunt, the hit shake and the
-				// wound decal, exactly like any damage ever taken
-				target.setHitpoints(left);
-				target.setDirty(true);
-				try { target.playSound(::Const.Sound.ActorEvent.DamageReceived, ::Const.Sound.Volume.Actor, 1.0); } catch (e) {}
-				try { target.onUpdateInjuryLayer(); } catch (e) {}
-				try { ::Tactical.getShaker().shake(target, _user.getTile(), 2); } catch (e) {}
-				if (_targetTile.IsVisibleForPlayer)
-					::Tactical.EventLog.log(::Const.UI.getColorizedEntityName(target) + " clings to the last scraps of a torn soul");
-			}
-			else
-			{
-				// 0 or less: NO death, NO corpse - the body turns instead
-				::NecroOrigin.convertToThrall(_user, target);
-				if (_targetTile.IsVisibleForPlayer)
-					::Tactical.EventLog.log(::Const.UI.getColorizedEntityName(target) + "'s soul is ripped away - the husk rises as a thrall");
-			}
-			::NecroOrigin.SoulRipUsedThisCombat[_user.getID()] <- true;
-			return true;
+			_user.setHitpoints(this.Math.max(1, cur - this.Math.floor(cur * 0.8)));
+			if (left > 0) target.setHitpoints(left);
+			else ::NecroOrigin.convertToThrall(_user, target);
 		}
 		catch (e)
 		{
-			::logWarning("[NecroOrigin] soul rip error: " + e);
+			_user.setHitpoints(cur);
+			::logWarning("[NecroOrigin] soul rip aborted: " + e);
 			return false;
 		}
+
+		::NecroOrigin.SoulRipUsedThisCombat[_user.getID()] <- true;
+		try { _user.setDirty(true); target.setDirty(true); } catch (e) {}
+		try { ::NecroOrigin.playSoulRipEffects(this, _user, _targetTile); }
+		catch (e) { ::logWarning("[NecroOrigin] soul rip visuals: " + e); }
+		if (left > 0)
+		{
+			try { target.playSound(::Const.Sound.ActorEvent.DamageReceived, ::Const.Sound.Volume.Actor, 1.0); } catch (e) {}
+			try { target.onUpdateInjuryLayer(); } catch (e) {}
+			try { ::Tactical.getShaker().shake(target, _user.getTile(), 2); } catch (e) {}
+		}
+		if (_targetTile.IsVisibleForPlayer)
+		{
+			try
+			{
+				local msg = left > 0 ? " clings to the last scraps of a torn soul" : "'s soul is ripped away - the husk rises as a thrall";
+				::Tactical.EventLog.log(::Const.UI.getColorizedEntityName(target) + msg);
+			}
+			catch (e) { ::logWarning("[NecroOrigin] soul rip log: " + e); }
+		}
+		// This callback can end the battle and reset our counter immediately.
+		if (left <= 0) ::NecroOrigin.checkSoulRipVictory();
+		return true;
 	}
 });
