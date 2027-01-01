@@ -1096,49 +1096,6 @@
 
 	::NecroOrigin.StagedGear[_actor.getID() + ""] <- { Gear = gear, Slots = slots, Instances = instances, AmmoScripts = ammoScripts };
 }
-// Free the thrall's hand(s) for a fresh grip and equip the weapon. Whatever
-// was held goes to the bag, or, failing that, to the floor at its feet.
-// Handles the two-hander-versus-shield collision the raw item container
-// API would just refuse. Returns true when the weapon ended up equipped.
-::NecroOrigin.thrallHoldWeapon <- function ( _items, _entity, _weapon )
-{
-	if (_weapon == null) return false;
-	local mh = _items.getItemAtSlot(::Const.ItemSlot.Mainhand);
-	local oldMH = mh != null && mh.isItemType(::Const.Items.ItemType.Weapon) ? mh : null;
-	local oldOff = null;
-
-	if (_weapon.getCurrentSlotType() == ::Const.ItemSlot.Bag) _items.removeFromBag(_weapon);
-	if (oldMH != null) _items.unequip(oldMH);
-	if (_weapon.isItemType(::Const.Items.ItemType.TwoHanded))
-	{
-		oldOff = _items.getItemAtSlot(::Const.ItemSlot.Offhand);
-		if (oldOff != null) _items.unequip(oldOff);
-	}
-
-	if (_items.equip(_weapon) && _weapon.isEquipped())
-	{
-		foreach (old in [oldMH, oldOff])
-		{
-			if (old == null) continue;
-			if (!_items.addToBag(old))
-			{
-				local t = _entity.getTile();
-				if (t != null)
-				{
-					old.m.Tile = t;
-					t.Items.push(old);
-					t.IsContainingItems = true;
-				}
-			}
-		}
-		return true;
-	}
-
-	// rollback, best effort
-	if (oldOff != null) _items.equip(oldOff);
-	if (oldMH != null) _items.equip(oldMH);
-	return false;
-}
 
 // ===========================================================================
 // Gear memory of the origin - the reclamation machinery, installed by the
@@ -2455,7 +2412,7 @@
 			wants.BagWeapon = true;
 		}
 
-		if (rw != null && rw.getAmmoMax() > 0 && rw.getAmmoID() != "")
+		if (rw != null && rw.getAmmoID() != "")
 		{
 			local ammo = items.getItemAtSlot(::Const.ItemSlot.Ammo);
 			if (ammo == null || ammo.getID() != rw.getAmmoID() || ammo.getAmmo() <= 0)
@@ -3405,10 +3362,10 @@
 			if (::NecroOrigin.isTrueRangedWeapon(it)) { rw = it; break; }
 		}
 
-		if (rw != null && rw.getCurrentSlotType() != ::Const.ItemSlot.Mainhand)
+		if (rw != null && ::NecroOrigin.rangedAmmo(items, rw).Ready)
 		{
 			// knife out of the hand, bow in, knife back in the bag
-			if (::NecroOrigin.thrallHoldWeapon(items, _entity, rw))
+			if (::NecroOrigin.thrallHoldWeapon(items, _entity, rw, true))
 				::logInfo("[NecroOrigin] sharing the brains: thrall shouldered a " + rw.getName());
 		}
 

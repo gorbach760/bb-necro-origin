@@ -6,8 +6,7 @@
 // attack made), so awakened thralls use this instead:
 //   * an enemy in its face        -> the back-up knife comes OUT of the bag
 //   * nothing breathing down it   -> the bow comes BACK from the bag
-// At most one swap per turn, and the scavenging behavior is taught the same
-// rule so nothing second-guesses the decision mid-turn.
+// One swap attempt per turn, including after waiting.
 // ---------------------------------------------------------------------------
 this.necro_ai_weapon_stance <- this.inherit("scripts/ai/tactical/behavior", {
 	m = {
@@ -31,7 +30,7 @@ this.necro_ai_weapon_stance <- this.inherit("scripts/ai/tactical/behavior", {
 
 	function onTurnResumed()
 	{
-		this.m.SwappedThisTurn = false;
+		// Waiting resumes the same turn. Only onTurnStarted resets the gate.
 	}
 
 	function onEvaluate( _entity )
@@ -56,8 +55,6 @@ this.necro_ai_weapon_stance <- this.inherit("scripts/ai/tactical/behavior", {
 
 		local mh = items.getItemAtSlot(this.Const.ItemSlot.Mainhand);
 		local holdingRanged = ::NecroOrigin.isTrueRangedWeapon(mh);
-		local holdingMelee = mh != null && mh.isItemType(this.Const.Items.ItemType.MeleeWeapon) && !holdingRanged;
-
 		local bagMelee = null;
 		local bagRanged = null;
 		foreach (it in items.getAllItemsAtSlot(this.Const.ItemSlot.Bag))
@@ -65,7 +62,7 @@ this.necro_ai_weapon_stance <- this.inherit("scripts/ai/tactical/behavior", {
 			if (it == null) continue;
 			if (bagMelee == null && it.isItemType(this.Const.Items.ItemType.MeleeWeapon) && !::NecroOrigin.isTrueRangedWeapon(it))
 				bagMelee = it;
-			if (bagRanged == null && ::NecroOrigin.isTrueRangedWeapon(it))
+			if (bagRanged == null && ::NecroOrigin.isTrueRangedWeapon(it) && ::NecroOrigin.rangedAmmo(items, it).Ready)
 				bagRanged = it;
 		}
 
@@ -74,32 +71,19 @@ this.necro_ai_weapon_stance <- this.inherit("scripts/ai/tactical/behavior", {
 		try { inMelee = this.queryTargetsInMeleeRange(1, 1).len() > 0; }
 		catch (e) { inMelee = ::NecroOrigin.thrallInMeleeRange(_entity); }
 
-		if (holdingRanged && inMelee && bagMelee != null)
+		if (holdingRanged)
 		{
-			this.m.WeaponToEquip = bagMelee;
-			this.m.WantRanged = false;
-		}
-		else if (!holdingRanged && !inMelee && bagRanged != null)
-		{
-			// no point shouldering a bow it cannot feed
-			if (bagRanged.getAmmoMax() > 0 && bagRanged.getAmmoID() != "")
+			local ammo = ::NecroOrigin.rangedAmmo(items, mh);
+			if ((inMelee || !ammo.Ready) && bagMelee != null)
+				this.m.WeaponToEquip = bagMelee;
+			else if (!inMelee && ammo.Swap != null)
 			{
-				local fed = false;
-				local ammo = items.getItemAtSlot(this.Const.ItemSlot.Ammo);
-				if (ammo != null && ammo.getID() == bagRanged.getAmmoID() && ammo.getAmmo() > 0) fed = true;
-				if (!fed)
-				{
-					foreach (it in items.getAllItemsAtSlot(this.Const.ItemSlot.Bag))
-					{
-						if (it != null && it.isItemType(this.Const.Items.ItemType.Ammo) && !it.isItemType(this.Const.Items.ItemType.Weapon) && it.getID() == bagRanged.getAmmoID() && it.getAmmo() > 0)
-						{
-							fed = true;
-							break;
-						}
-					}
-				}
-				if (!fed) return this.Const.AI.Behavior.Score.Zero;
+				this.m.WeaponToEquip = mh;
+				this.m.WantRanged = true;
 			}
+		}
+		else if (!inMelee && bagRanged != null)
+		{
 			this.m.WeaponToEquip = bagRanged;
 			this.m.WantRanged = true;
 		}
@@ -109,14 +93,6 @@ this.necro_ai_weapon_stance <- this.inherit("scripts/ai/tactical/behavior", {
 
 		// the swap costs like any long item swap - no AP, no gymnastics
 		if (!items.isActionAffordable([mh, this.m.WeaponToEquip]))
-			return this.Const.AI.Behavior.Score.Zero;
-		// Drawing STEEL in a clinch strictly needs a bag slot for the bow,
-		// otherwise the bow would hit the dirt ("lost crossbow" bug, never
-		// again). Shouldering the BOW has no such rule: a sidearm it cannot
-		// bag simply stays lying at its feet - expendable, never vanished,
-		// and not worth a crossbowman fighting the whole battle with a knife
-		// because its bag was full (3.3.14 field report).
-		if (!this.m.WantRanged && mh != null && items.getNumberOfEmptySlots(this.Const.ItemSlot.Bag) < 1)
 			return this.Const.AI.Behavior.Score.Zero;
 
 		local mult = 1.0;
@@ -153,49 +129,13 @@ this.necro_ai_weapon_stance <- this.inherit("scripts/ai/tactical/behavior", {
 		local mh = items.getItemAtSlot(this.Const.ItemSlot.Mainhand);
 		local newW = this.m.WeaponToEquip;
 		this.m.WeaponToEquip = null;
+		this.m.SwappedThisTurn = true;
+		if (!::NecroOrigin.hasItem(items, newW) || !items.isActionAffordable([mh, newW])) return true;
 
-		if (!items.isActionAffordable([mh, newW]))
-			return true;
-		// same stipulation as the evaluation: only the melee turn-in
-		// insists on a bag slot; the bow draw may leave the knife behind
-		if (!this.m.WantRanged && mh != null && items.getNumberOfEmptySlots(this.Const.ItemSlot.Bag) < 1)
-			return true;
-		// remember whether the sidearm is about to meet the floor
-		local dropSidearm = this.m.WantRanged && mh != null && items.getNumberOfEmptySlots(this.Const.ItemSlot.Bag) < 1;
-
-		if (this.Const.AI.VerboseMode)
-			this.logInfo("* " + _entity.getName() + ": changing stance (" + (this.m.WantRanged ? "back to the bow" : "cornered - knife out") + ")!");
-
-		if (::NecroOrigin.thrallHoldWeapon(items, _entity, newW))
-		{
-			items.payForAction([mh, newW]);
-			this.m.SwappedThisTurn = true;
-			::logInfo("[NecroOrigin] stance: " + (this.m.WantRanged ? "bow shouldered" : "melee drawn in the clinch") + " - AP left=" + _entity.getActionPoints() + (dropSidearm ? " (sidearm left on the field)" : ""));
-
-			// a fresh bow wants its quiver out of the bag too, when it has one
-			if (this.m.WantRanged && newW.getAmmoMax() > 0 && newW.getAmmoID() != "")
-			{
-				local ammo = items.getItemAtSlot(this.Const.ItemSlot.Ammo);
-				if (ammo == null || ammo.getID() != newW.getAmmoID() || ammo.getAmmo() <= 0)
-				{
-					foreach (it in items.getAllItemsAtSlot(this.Const.ItemSlot.Bag))
-					{
-						if (it != null && it.isItemType(this.Const.Items.ItemType.Ammo) && !it.isItemType(this.Const.Items.ItemType.Weapon) && it.getID() == newW.getAmmoID() && it.getAmmo() > 0)
-						{
-							items.removeFromBag(it);
-							if (items.equip(it)) break;
-							items.addToBag(it);
-							break;
-						}
-					}
-				}
-			}
-		}
-		else
-		{
-			::logWarning("[NecroOrigin] stance swap failed to equip");
-		}
-
+		// Check quiver and ammo again, since evaluation and execution are
+		// separate engine callbacks. Only charge a completed swap.
+		if (!::NecroOrigin.thrallHoldWeapon(items, _entity, newW, this.m.WantRanged)) return true;
+		items.payForAction([mh, newW]);
 		this.getAgent().getIntentions().IsChangingWeapons = true;
 		this.getAgent().declareEvaluationDelay(200);
 		return true;
