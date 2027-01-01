@@ -68,8 +68,5 @@ foreach(index,def in ::Const.Perks.PerkDefObjects){
     assert(!bg.m.PerkTreeMap[def.ID].IsRefundable);
 }
 assert(tree.len()==7 && bg.m.PerkTreeMap.len()==9);
-::include("hotfix/scripts/!mods_preload/mod_legends_berserker_fix.nut");
-assert(::queue.len()==2 && ::registry.mod_legends_berserker_fix==5);
-::queue[1]();
-assert(::hooks["items/item_container"].len()==2 && ::hooks["entity/tactical/actor"].len()==2);
+assert(::hooks["items/item_container"].len()==1 && ::hooks["entity/tactical/actor"].len()==1);
 print("SMOKE OK: "+::loaded.len()+" scripts loaded, 9 perks in their assigned rows, 4 actives, 4 AI behaviors, "+::hooks.len()+" hook targets.\n");

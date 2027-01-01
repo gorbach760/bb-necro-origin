@@ -19,16 +19,15 @@ def scripts(folder):
 
 def read_inputs(path):
     mod = scripts(HERE.parent / "src/mod_necromancy_origin")
-    fix = scripts(HERE.parent / "src/legends_berserker_fix")
     if path is None:
-        return mod, fix, None
+        return mod, None
     with (nullcontext(None) if path.is_dir() else ZipFile(path)) as full:
         def ref(file):
             data = ((path / file).read_bytes() if full is None
                     else full.read("necro_mod/references/" + file))
             return data.decode("utf-8-sig")
 
-        code = re.sub(r"//[^\n]*", "", "\n".join([*mod.values(), *fix.values()]))
+        code = re.sub(r"//[^\n]*", "", "\n".join(mod.values()))
         paths = {p for p in re.findall(r'"(scripts/[\w/]+)"', code) if not p.endswith("/")}
         hooks = {"scripts/" + p for p in re.findall(r'mods_hookExactClass\("([\w/]+)"', code)}
         hooks.update("scripts/skills/actives/" + p for p in ("shoot_bolt", "quick_shot", "aimed_shot", "reload_bolt"))
@@ -37,7 +36,7 @@ def read_inputs(path):
         missing = []
         for script in sorted(paths | hooks | donors):
             filename = script + ".nut"
-            if filename in mod or filename in fix:
+            if filename in mod:
                 continue
             for kind in ("vanilla", "legends"):
                 try:
@@ -92,34 +91,31 @@ def read_inputs(path):
         parts["hooks"] = mod["mod_necromancy_origin/hooks/necro_hooks.nut"]
         parts["stance"] = mod["scripts/ai/tactical/behaviors/necro_ai_weapon_stance.nut"]
         parts["cohesion"] = mod["scripts/skills/effects/necro_unnatural_cohesion_effect.nut"]
-        parts["fix"] = fix["scripts/!mods_preload/mod_legends_berserker_fix.nut"]
         parts["table"] = mod["scripts/necromancy_origin/risen_data.nut"]
-        return mod, fix, parts
+        return mod, parts
 
 
-def compile_scripts(sq, mod, fix, work):
-    for collection in (mod, fix):
-        for name, script in collection.items():
-            unit = work / "unit.nut"
-            target = work / "unit.cnut"
-            unit.write_text(script, encoding="utf-8")
-            target.unlink(missing_ok=True)
-            run = subprocess.run(
-                [sq, "-c", "-o", target.name, unit.name],
-                cwd=work, capture_output=True, timeout=10
-            )
-            if run.returncode or not target.is_file() or not target.stat().st_size:
-                error = (run.stdout + run.stderr).decode(errors="replace")
-                sys.exit(f"Ошибка компиляции {name}\n{error}")
-    print(f"Syntax OK: {len(mod)} + {len(fix)} scripts.", flush=True)
+def compile_scripts(sq, mod, work):
+    for name, script in mod.items():
+        unit = work / "unit.nut"
+        target = work / "unit.cnut"
+        unit.write_text(script, encoding="utf-8")
+        target.unlink(missing_ok=True)
+        run = subprocess.run(
+            [sq, "-c", "-o", target.name, unit.name],
+            cwd=work, capture_output=True, timeout=10
+        )
+        if run.returncode or not target.is_file() or not target.stat().st_size:
+            error = (run.stdout + run.stderr).decode(errors="replace")
+            sys.exit(f"Ошибка компиляции {name}\n{error}")
+    print(f"Syntax OK: {len(mod)} scripts.", flush=True)
 
 
-def run_smoke(sq, mod, fix, work):
-    for prefix, data in [("", mod), ("hotfix", fix)]:
-        for path, src in data.items():
-            dest = work / prefix / path
-            dest.parent.mkdir(exist_ok=True, parents=True)
-            dest.write_text(src, encoding="utf-8")
+def run_smoke(sq, mod, work):
+    for path, src in mod.items():
+        dest = work / path
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        dest.write_text(src, encoding="utf-8")
     scripts_to_load = [p for p in mod if p.startswith("scripts/") and "/!mods_preload/" not in p]
     smoke = (HERE / "smoke.nut").read_text(encoding="utf-8")
     (work / "smoke.nut").write_text(smoke.replace("/*@scripts*/", json.dumps(scripts_to_load)), encoding="utf-8")
@@ -157,14 +153,14 @@ def main():
     cli.add_argument("--sq", type=Path, required=True, help="Путь к компилятору Squirrel 3.2")
     args = cli.parse_args()
     sq = str(args.sq.resolve())
-    mod, fix, parts = read_inputs(args.archive)
+    mod, parts = read_inputs(args.archive)
     version = subprocess.run([sq, "-v"], capture_output=True, timeout=5)
     if b"Squirrel 3.2" not in version.stdout + version.stderr:
         sys.exit("Нужен Squirrel 3.2. Проверьте --sq.")
     with TemporaryDirectory(prefix="necro_check_") as folder:
         work = Path(folder)
-        compile_scripts(sq, mod, fix, work)
-        run_smoke(sq, mod, fix, work)
+        compile_scripts(sq, mod, work)
+        run_smoke(sq, mod, work)
         if parts is not None:
             run_probes(sq, parts, work)
         else:

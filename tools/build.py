@@ -1,4 +1,4 @@
-"""Build and verify the two installable Battle Brothers ZIPs using Python 3.9+."""
+"""Build and verify the installable Necromancy Origin ZIP using Python 3.9+."""
 import argparse
 import hashlib
 import io
@@ -12,10 +12,8 @@ from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_STORED
 
 ROOT = Path(__file__).resolve().parents[1]
 MOD = "mod_necromancy_origin"
-FIX = "legends_berserker_fix"
 PRELOAD = {
     MOD: "scripts/!mods_preload/necromancy_origin.nut",
-    FIX: "scripts/!mods_preload/mod_legends_berserker_fix.nut",
 }
 
 
@@ -35,8 +33,6 @@ def collect(name):
             pass
         elif name == MOD and path.suffix == ".png" and relative.startswith("gfx/"):
             pass
-        elif name == FIX and relative == "README.txt":
-            pass
         else:
             continue  # Never include local logs, backups or generated files.
         if relative.casefold() in insensitive:
@@ -52,7 +48,7 @@ def validate(name, files):
     for path, data in files.items():
         if not data:
             raise ValueError(f"Empty file: {path}")
-        if path.endswith((".nut", ".txt")):
+        if path.endswith(".nut"):
             data.decode("utf-8-sig")
         elif path.endswith(".png"):
             if not data.startswith(b"\x89PNG\r\n\x1a\n") or not data.endswith(b"IEND\xaeB`\x82"):
@@ -65,8 +61,6 @@ def validate(name, files):
                 if not params.nframes or len(wav.readframes(params.nframes)) != params.nframes * 2:
                     raise ValueError(f"Truncated WAV: {path}")
 
-    if name != MOD:
-        return
     scripts = "\n".join(data.decode("utf-8-sig") for file, data in files.items() if file.endswith(".nut"))
     code = re.sub(r"//[^\n]*", "", scripts)
     required = {MOD + "/load.nut", MOD + "/hooks/necro_hooks.nut",
