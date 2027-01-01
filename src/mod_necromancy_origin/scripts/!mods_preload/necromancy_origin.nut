@@ -1,7 +1,7 @@
 ::NecroOrigin <- {
 	ID = "mod_necromancy_origin",
 	Name = "Necromancy Origin",
-	Version = "3.3.50",
+	Version = "3.3.51",
 	PermUsedThisCombat = {},
 	SoulRipUsedThisCombat = {},
 	CorpseData = {},

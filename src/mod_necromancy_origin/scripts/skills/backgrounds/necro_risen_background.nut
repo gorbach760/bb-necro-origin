@@ -9,7 +9,8 @@ this.necro_risen_background <- this.inherit("scripts/skills/backgrounds/characte
 	m = {
 		RisenType = -1,       // EntityType of the unit this brother used to be
 		DonorBg = "",         // script name of the donor background
-		IsRisenChampion = false
+		IsRisenChampion = false,
+		LoadingPerkIDs = null
 	},
 
 	function create()
@@ -100,9 +101,9 @@ this.necro_risen_background <- this.inherit("scripts/skills/backgrounds/characte
 		local low = _title.tolower();
 		if (low == "miner")
 		{
-			return "%name% once was a minor, and fell in battle. Perhaps, in the past he knew the location of some sort of an island with endless parties and fun, but now he serves you - bound to your will, cold to the touch, and unburdened by such things as fear, hunger or pay.";
+			return "%name% once was a minor, and fell in battle. Perhaps, in the past he knew the location of some sort of an island with endless parties and fun, but now he serves you - bound to your will, cold to the touch, and unburdened by fear or the need for wages.";
 		}
-		return "%name% once was " + this.necroArticle(low) + ", and fell in battle. Death, as it turned out, was negotiable. What shuffles beside you wearing his face is " + this.necroArticle(low) + " still - bound to your will, cold to the touch, and unburdened by such things as fear, hunger or pay.";
+		return "%name% once was " + this.necroArticle(low) + ", and fell in battle. Death, as it turned out, was negotiable. What shuffles beside you wearing his face is " + this.necroArticle(low) + " still - bound to your will, cold to the touch, and unburdened by fear or the need for wages.";
 	}
 
 	// Configure this background for one specific unit type. Called by
@@ -122,13 +123,9 @@ this.necro_risen_background <- this.inherit("scripts/skills/backgrounds/characte
 		this.rebuildFromDonor();
 	}
 
-	// Take the donor's identity: perk tree, camp modifiers, excluded talents,
-	// background type and ID (for events/tooltips), exactly like NgGH's
-	// processingCharmedBackground does it. Name, icon and description are
-	// NOT touched here - they are serialised and restored separately.
-	// The base character_background does not save these donor fields, so this
-	// is also re-run from onDeserialize after a save/load.
-	function rebuildFromDonor()
+	// Legends serializes the actual rows. A donor is a template for a new
+	// character, never a replacement for the player's existing progression.
+	function rebuildFromDonor( _initTree = true )
 	{
 		if (this.m.DonorBg == null || this.m.DonorBg == "") return;
 
@@ -154,12 +151,12 @@ this.necro_risen_background <- this.inherit("scripts/skills/backgrounds/characte
 		// use <- in case the key is not there yet.
 		if (donor.m.CustomPerkTree != null)
 		{
-			this.m.CustomPerkTree = this.necroDeepCopy(donor.m.CustomPerkTree);
+			if (_initTree) this.m.CustomPerkTree = this.necroDeepCopy(donor.m.CustomPerkTree);
 			this.m.PerkTreeDynamic <- null;
 		}
 		else if (donor.m.PerkTreeDynamic != null)
 		{
-			this.m.CustomPerkTree = null;
+			if (_initTree) this.m.CustomPerkTree = null;
 			this.m.PerkTreeDynamic <- this.necroDeepCopy(donor.m.PerkTreeDynamic);
 		}
 
@@ -180,11 +177,11 @@ this.necro_risen_background <- this.inherit("scripts/skills/backgrounds/characte
 
 	function onSerialize( _out )
 	{
-		this.character_background.onSerialize(_out);
-		// never let a null reach writeString - one bad string here produces a
-		// save that can never be loaded again
+		// Legends writes both strings before our own fields.
 		if (this.m.RawDescription == null) this.m.RawDescription = this.m.BackgroundDescription;
 		if (this.m.RawDescription == null) this.m.RawDescription = "A risen thrall.";
+		if (this.m.Description == null) this.m.Description = this.m.RawDescription;
+		this.character_background.onSerialize(_out);
 		_out.writeString(this.m.ID == null ? "background.necro_risen" : this.m.ID);
 		_out.writeString(this.m.Icon);
 		_out.writeString(this.m.Name);
@@ -194,9 +191,27 @@ this.necro_risen_background <- this.inherit("scripts/skills/backgrounds/characte
 		_out.writeBool(this.m.IsRisenChampion);
 	}
 
+	// 3.3.50 could write zero rows followed by non-refundable IDs.
+	// Legends immediately sets getPerk(id).IsRefundable while reading those
+	// IDs, before our donor name is available. Defer only that empty-tree
+	// case, without duplicating the Legends save format or changing it.
+	function getPerk( _perk )
+	{
+		if (this.m.LoadingPerkIDs != null && typeof _perk == "integer"
+			&& this.m.CustomPerkTree != null && this.m.CustomPerkTree.len() == 0)
+		{
+			this.m.LoadingPerkIDs.push(_perk);
+			return {};
+		}
+		return this.character_background.getPerk(_perk);
+	}
+
 	function onDeserialize( _in )
 	{
+		this.m.LoadingPerkIDs = [];
 		this.character_background.onDeserialize(_in);
+		local deferred = this.m.LoadingPerkIDs;
+		this.m.LoadingPerkIDs = null;
 		this.m.ID = _in.readString(); // donor ID; re-confirmed by rebuildFromDonor()
 		this.m.Icon = _in.readString();
 		this.m.Name = _in.readString();
@@ -205,9 +220,32 @@ this.necro_risen_background <- this.inherit("scripts/skills/backgrounds/characte
 		this.m.RisenType = t == 65535 ? -1 : t;
 		this.m.DonorBg = _in.readString();
 		this.m.IsRisenChampion = _in.readBool();
-		// Donor-derived fields (perk tree, modifiers, background type) are not
-		// serialised by the base background - rebuild them from the donor.
-		this.rebuildFromDonor();
+		local repair = this.m.CustomPerkTree == null || this.m.CustomPerkTree.len() == 0;
+		if (repair)
+		{
+			this.m.CustomPerkTree = null;
+			this.m.PerkTree = null;
+			this.m.PerkTreeMap = null;
+		}
+		this.rebuildFromDonor(repair);
+		if (repair)
+		{
+			// Empty legacy rows cannot be recovered exactly. Roll a usable
+			// tree once and carry over all valid non-refundable IDs.
+			this.buildPerkTree();
+			foreach (idx in deferred)
+			{
+				if (idx < 0 || idx >= ::Const.Perks.PerkDefObjects.len() || ::Const.Perks.PerkDefObjects[idx] == null)
+				{
+					::logWarning("[NecroOrigin] unknown saved perk index " + idx);
+					continue;
+				}
+				local perk = this.getPerk(idx);
+				if (perk != null) perk.IsRefundable = false;
+				else this.addPerk(idx, 0, false);
+			}
+			::logWarning("[NecroOrigin] regenerated missing perk rows for " + this.m.DonorBg);
+		}
 		// Name and flavour text are derived from RisenType - regenerate them
 		// (also back-ports the lower-case casing and the Miner pun to saves
 		// made on older versions). Nothing in the stream itself changes.
