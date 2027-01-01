@@ -1481,54 +1481,42 @@
 // could find it - without tier-7 gear magic the bearer rose bare. Now the
 // cloth is guaranteed separately from every other fate.
 // ---------------------------------------------------------------------------
+::NecroOrigin.isFactionBanner <- function ( _item )
+{
+	if (_item == null || _item == -1) return false;
+	local id = _item.getID();
+	if (id == "weapon.faction_banner") return true;
+	// NgGH changes the ID of faction_banner to the one used by the
+	// company standard. The real player_banner must never give this aura.
+	return id == "weapon.player_banner" && ::MSU.isKindOf(_item, "faction_banner");
+}
+
 ::NecroOrigin.guaranteeBanner <- function ( _entity, _record )
 {
-	local srcType = -1;
-	try { srcType = _entity.getFlags().getAsInt("NecroSourceType"); } catch (e) { srcType = -1; }
-	if (srcType != ::Const.EntityType.StandardBearer) return;
-
+	if (::NecroOrigin.thrallLivingType(_entity) != ::Const.EntityType.StandardBearer) return;
 	local items = _entity.getItems();
-	if (items == null) return;
+	if (items == null || ::NecroOrigin.bearerHasBanner(_entity)) return;
+	foreach (item in items.getAllItemsAtSlot(::Const.ItemSlot.Bag))
+	{
+		if (!::NecroOrigin.isFactionBanner(item)) continue;
+		::NecroOrigin.thrallHoldWeapon(items, _entity, item);
+		return;
+	}
 
-	// a banner already aboard (hand or bag) - nothing to reissue
-	local aboard = false;
-	try
+	local path = "scripts/items/tools/faction_banner";
+	local original = ::NecroOrigin.findOriginalItem(_record, path, []);
+	if (original != null)
 	{
-		local mh = items.getItemAtSlot(::Const.ItemSlot.Mainhand);
-		if (mh != null && mh.getID() == "weapon.faction_banner") aboard = true;
-		if (!aboard)
-		{
-			foreach (it in items.getAllItemsAtSlot(::Const.ItemSlot.Bag))
-			{
-				if (it != null && it.getID() == "weapon.faction_banner") { aboard = true; break; }
-			}
-		}
+		// Never copy an existing standard. A hand-back must detach the real
+		// item from its tile, and a living owner keeps a looted standard.
+		if (typeof original != "string")
+			::NecroOrigin.thrallEquipGroundItem(_entity, items, original, true);
+		return;
 	}
-	catch (e) {}
-	if (aboard) return;
-
-	// prefer the memory-forged cloth (keeps its house paint from the death
-	// record), fresh-loom fallback otherwise
-	local b = null;
-	try { b = ::NecroOrigin.reforgeItem(_record, "scripts/items/weapons/faction_banner"); } catch (e) { b = null; }
-	if (b == null)
-	{
-		try { b = ::new("scripts/items/weapons/faction_banner"); } catch (e) { b = null; }
-	}
-	if (b == null) return;
-
-	local ok = false;
-	try { ok = ::NecroOrigin.thrallHoldWeapon(items, _entity, b); } catch (e) { ok = false; }
-	if (!ok)
-	{
-		try { ok = items.equip(b) && b.isEquipped(); } catch (e) { ok = false; }
-	}
-	if (!ok)
-	{
-		try { ok = items.addToBag(b) && b.isInBag(); } catch (e) { ok = false; }
-	}
-	if (ok)
-		::logInfo("[NecroOrigin] the standard marches on: the risen bearer keeps its banner");
+	local banner = ::NecroOrigin.reforgeItem(_record, path);
+	if (banner == null) return;
+	if (!::NecroOrigin.thrallHoldWeapon(items, _entity, banner) && !items.addToBag(banner))
+		::logWarning("[NecroOrigin] no room for the standard");
 }
 
 // One banner, one makeover (3.3.22, master's order): the risen cloth gets a
@@ -1559,6 +1547,8 @@
 }
 
 // Find the banner this bearer carries (hand first, bag second) and dress it.
+// Only the vanilla ID receives our icons and title. NgGH supplies its own
+// presentation even when the underlying item class qualifies for the aura.
 ::NecroOrigin.adoptBanner <- function ( _entity )
 {
 	local items = null;
@@ -1592,10 +1582,7 @@
 {
 	local mh = null;
 	try { mh = _entity.getItems().getItemAtSlot(::Const.ItemSlot.Mainhand); } catch (e) { mh = null; }
-	if (mh == null || mh == -1) return false;
-	local id = "";
-	try { id = mh.getID(); } catch (e) { id = ""; }
-	return id == "weapon.faction_banner";
+	return ::NecroOrigin.isFactionBanner(mh);
 }
 
 // Put the cloth down on the DOLL (3.3.24): vanilla faction_banner paints

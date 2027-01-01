@@ -763,13 +763,12 @@ foreach (necroGateScript in [
 		}
 	}
 
-	// 3.3.23: the leaf class does NOT define updateVariant itself - it sits
-	// two ancestors up as an empty stub (item.nut), so reading the raw
-	// index off the hook table throws "index does not exist". Assign a
-	// method of our own instead of chaining; the base is an empty
-	// function, nothing is lost.
+	// Some load orders expose only the leaf overrides. Preserve an earlier
+	// mod's handlers when present and use the stock base otherwise.
+	local updateVariant = ("updateVariant" in o) ? o.updateVariant : null;
 	o.updateVariant <- function ()
 	{
+		if (updateVariant != null) updateVariant();
 		if ("NecroOrigin" in getroottable() && ::NecroOrigin.isOriginActive())
 		{
 			// never dress somebody else's cloth: coexisting mods (NgGH)
@@ -792,9 +791,8 @@ foreach (necroGateScript in [
 	// never noticed because no human player character can own this item
 	// outside our mod. The ambition's Battle Standard (tools/player_banner)
 	// resets those sprites by hand in its own onUnequip - same manners
-	// here. Assigned, NOT chained: the leaf lacks the index entirely (same
-	// trap as updateVariant above), so the base weapon.onUnequip is invoked
-	// explicitly instead.
+	// here, after preserving any previously installed handler.
+	local onUnequip = ("onUnequip" in o) ? o.onUnequip : null;
 	o.onUnequip <- function ()
 	{
 		local id = "";
@@ -808,6 +806,7 @@ foreach (necroGateScript in [
 				try { ::NecroOrigin.stripBannerSprites(actor); } catch (e) {}
 			}
 		}
-		this.weapon.onUnequip();
+		if (onUnequip != null) return onUnequip();
+		return this.weapon.onUnequip();
 	}
 });
