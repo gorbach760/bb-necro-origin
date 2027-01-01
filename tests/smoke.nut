@@ -68,13 +68,10 @@ foreach(index,def in ::Const.Perks.PerkDefObjects){
     assert(!bg.m.PerkTreeMap[def.ID].IsRefundable);
 }
 assert(tree.len()==7 && bg.m.PerkTreeMap.len()==9);
-::include("hotfix/scripts/!mods_preload/mod_legends_berserker_fix.nut");
-assert(::queue.len()==2 && ::registry.mod_legends_berserker_fix==5);
-::queue[1]();
-assert(::hooks["items/item_container"].len()==2 && ::hooks["entity/tactical/actor"].len()==2);
+assert(::hooks["items/item_container"].len()==1 && ::hooks["entity/tactical/actor"].len()==1);
 ::include("training/scripts/!mods_preload/necro_training.nut");
-assert(::queue.len()==3 && ::registry.mod_necromancy_training==2);
-::queue[2]();
+assert(::queue.len()==2 && ::registry.mod_necromancy_training==2);
+::queue[1]();
 ::include("training/scripts/scenarios/tactical/necro_training_scenario.nut");
 ::include("training/scripts/skills/effects/necro_training_observer.nut");
 assert(::necro_training_scenario.parentPath=="scripts/scenarios/tactical/scenario_template");

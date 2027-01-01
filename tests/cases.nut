@@ -24,7 +24,7 @@ local gt=getroottable();
 ::createColor <- @(c) c;
 ::Math <- {rand=@(lo,hi) hi, min=@(a,b) a<b?a:b, max=@(a,b) a>b?a:b, abs=@(a) a<0?-a:a, floor=@(n) ::floor(n), round=@(n) ::floor(n+0.5).tointeger()};
 ::Time <- {getVirtualTimeF=@() 0.0};
-::Legends <- {Perk={A=0,B=1,NecroContagiousStrikes=4}, Active={NecroPermanentResurrection=1}, Actives={onCreate=@(a,b) null}, Effect={Stunned="stun",Dazed="daze"}};
+::Legends <- {Perk={A=0,B=1,NecroContagiousStrikes=4}, Active={NecroPermanentResurrection=1}, Actives={onCreate=@(a,b) null}};
 ::World <- { Assets={getOrigin=@() null, m={HiringCostMult=1.0,DailyWageMult=1.0}} };
 ::Tactical <- {isActive=@() false, EventLog={log=@(s) null}};
 ::NecroOrigin <- {CorpseData={},ContagionPending=[],BattleStartWeapons={},PermUsedThisCombat={},SoulRipUsedThisCombat={}};
@@ -99,9 +99,6 @@ local gt=getroottable();
     /*@zombie*/
 };
 ::modHooks <- ::HooksByScript;
-::HooksByScript = {};
-/*@fix*/
-::fixHooks <- ::HooksByScript;
 
 ::saveStream <- function() {
     local data=[], pos=0;
@@ -342,68 +339,6 @@ foreach(group in ["Spear","Throwing","Shield","Sword","HeavyArmor","Fast","Train
         validIDs=validIDs && !::NecroOrigin.isCombatMastery(id);
     ::inspect("Lingering Memory / permanent",validIDs,"3 weapon/shield and 4 non-weapon IDs");
 }
-{
-    foreach(block in [false,true]) {
-        local from=::makeActor().getItems(), to=::makeActor().getItems(), sword=::makeItem("blade");
-        assert(from.equip(sword));
-        ::fixHooks["items/item_container"](from);
-        if(block) from.unequip=@(it) false;
-        from.transferTo(to);
-        local left=from.getAllItems().find(sword)!=null, right=to.getAllItems().find(sword)!=null;
-        ::inspect("hotfix transferTo / "+(block?"unequip returns false":"normal"),left!=right,
-            "same item in source="+left+", in destination="+right);
-    }
-}
-
-
-// Call the supplied actor.onResurrected, not just transferTo. Verify the
-// item reference, source and destination rows, position and ownership.
-{
-    foreach(mode in ["stale body","stale bag","absent actor","expired actor","unequip refused","equip refused",
-                     "full bag","two-handed","live source","exception","unrelated"]){
-        local actor=::makeActor(), risen=::makeActor(), source=actor.getItems(), dest=risen.getItems();
-        local item=::makeItem("weapon.test"), delegated=0, foreign=::makeActor().getItems();
-        local bag=mode=="stale bag" || mode=="full bag";
-        if(mode=="two-handed") item.getBlockedSlotType=@() ::Const.ItemSlot.Offhand;
-        if(bag) assert(source.addToBag(item,1));
-        else assert(source.equip(item));
-        if(mode=="stale body" || mode=="absent actor" || mode=="expired actor" || mode=="stale bag")
-            item.setCurrentSlotType(::Const.ItemSlot.None);
-        if(mode=="unequip refused") source.unequip=@(it) false;
-        if(mode=="equip refused" || mode=="two-handed") dest.equip=@(it) false;
-        if(mode=="full bag") dest.m.UnlockedBagSlots=0;
-        if(mode=="absent actor") source.m.Actor=null;
-        if(mode=="expired actor") source.m.Actor={isNull=@() true};
-        if(mode!="live source") actor.m.Alive=false;
-        local previousMove=source.transferTo;
-        source.transferTo=function(other){delegated++;return previousMove.call(this,other);};
-        ::fixHooks["items/item_container"](source);
-        risen.m.BaseProperties <- risen.getBaseProperties();
-        risen.m.Hitpoints <- 0;
-        risen.onUpdateInjuryLayer <- ::empty;
-        risen.setFaction <- @(f) null;
-        risen.onResurrected <- function(info){
-            if(mode=="exception") throw "abort";
-            if(mode=="unrelated") source.transferTo(foreign);
-            return ::actorMethods.onResurrected.call(risen,info);
-        };
-        ::fixHooks["entity/tactical/actor"](risen);
-        try {risen.onResurrected({Items=source,Faction=2,Name="",Description="",Hitpoints=0.5,Armor=[0,0]});}
-        catch(e){if(mode!="exception" || e!="abort") throw e;}
-        if(mode=="exception") source.transferTo(dest);
-        local failed=["unequip refused","equip refused","full bag","two-handed"].find(mode)!=null;
-        local owner=failed?source:(mode=="unrelated"?foreign:dest);
-        local count=0;
-        foreach(container in [source,dest,foreign])
-            foreach(it in container.getAllItems()) if(it==item) count++;
-        local ok=count==1 && item.getContainer()==owner && item.isInBag()==bag;
-        if(failed && bag) ok=ok && source.m.Items[::Const.ItemSlot.Bag][1]==item;
-        if(mode=="two-handed") ok=ok && source.m.Items[::Const.ItemSlot.Offhand][0]==-1;
-        local passthrough=mode=="exception" || mode=="unrelated" || mode=="live source";
-        ::inspect("hotfix resurrection / "+mode,ok && delegated==(passthrough?1:0),
-            "occurrences="+count+", intended owner="+(item.getContainer()==owner)+", delegated="+delegated);
-    }
-}
 
 // Simulate a corpse already on a tile, controlling only the engine spawn boundary.
 ::corpseTile <- function(uid="A"){
@@ -570,59 +505,6 @@ foreach(group in ["Spear","Throwing","Shield","Sword","HeavyArmor","Fast","Train
         format("hiring 0.75 -> %.2f, wages 0.80 -> %.2f",m.HiringCostMult,m.DailyWageMult));
     ::World.Assets=assets;
 }
-{
-    local user=::makeActor("Attacker"), victim=::makeActor("Hit target"), checked="", applied="";
-    local tile={IsEmpty=false,IsOccupiedByActor=true,IsVisibleForPlayer=true,Level=0,getEntity=@() victim};
-    victim.isAttackable <- @() true;
-    victim.getCurrentProperties().IsImmuneToBleeding <- true;
-    victim.getCurrentProperties().IsImmuneToDaze <- false;
-    victim.getCurrentProperties().IsImmuneToStun <- false;
-    victim.getSkills().hasEffect <- function(id){checked=id;return false;};
-    user.getTile().hasNextTile <- @(i) i==0;
-    user.getTile().getNextTile <- @(i) tile;
-    ::Const.Tactical.AttackEffectThresh <- 1;
-    ::Legends.Effects <- {grant=function(target,id){applied=id;return {getLogEntryOnAdded=@(a,b) a+" hit "+b};}};
-    local skill={onUse=null,m={IsChain=false,StunChance=100,SoundOnHit=[],Container={getActor=@() user}},
-        spawnAttackEffect=@(a,b) null,attackEntity=@(a,b) true};
-    ::fixHooks["skills/actives/thresh"](skill);
-    foreach(chain in [true,false]){
-        skill.m.IsChain=chain;
-        checked="";applied="";
-        assert(skill.onUse(user,null));
-        ::inspect("hotfix / "+(chain?"Chain Thresh":"Thresh"),applied==checked && checked==(chain?"daze":"stun"),"checked="+checked+", applied="+applied);
-        local immune=chain?"IsImmuneToDaze":"IsImmuneToStun";
-        victim.getCurrentProperties()[immune]=true;
-        applied="";
-        assert(skill.onUse(user,null));
-        ::inspect("hotfix / "+immune,applied=="","applied="+applied);
-        victim.getCurrentProperties()[immune]=false;
-    }
-    local sounds=["hit"], swings=0;
-    skill.m.SoundOnHit=sounds;
-    user.getTile().hasNextTile=@(i) i<2;
-    skill.attackEntity=function(a,b){
-        swings++;
-        if(swings==2){assert(this.m.SoundOnHit.len()==0);throw "induced";}
-        return true;
-    };
-    try {skill.onUse(user,null);} catch(e){assert(e=="induced");}
-    ::inspect("hotfix / sound restore",swings==2 && skill.m.SoundOnHit==sounds,"swings="+swings);
-    foreach(condition in ["dead","replaced"]){
-        applied="";
-        local other=::makeActor("Replacement");
-        tile.getEntity=@() victim;
-        user.getTile().hasNextTile=@(i) i==0;
-        skill.attackEntity=function(a,b){
-            if(condition=="dead") b.m.Alive=false;
-            else tile.getEntity=@() other;
-            return true;
-        };
-        assert(skill.onUse(user,null));
-        ::inspect("hotfix / "+condition+" victim",applied=="","applied="+applied);
-        victim.m.Alive=true;
-    }
-}
-
 
 // A waterlocked village, an inaccessible route, another usable village,
 // a town-only map and a map with no reachable land. No unbounded retries.
@@ -853,34 +735,6 @@ foreach(group in ["Spear","Throwing","Shield","Sword","HeavyArmor","Fast","Train
     }
     ::Tactical.isActive=@() false;
 }
-// Exercise the Berserker equipment callback for every random weapon index.
-{
-    local original=::new, rand=::Math.rand;
-    ::Legends.Armor <- {Standard={werewolf_hide_armor=1}};
-    ::Const.World <- {Common={pickArmor=@(list) ::makeItem("armor",2,0)}};
-    local choices={};
-    for(local i=0;i<7;++i) {
-        local actor=::makeActor();
-        actor.getTalents <- function(){return this.m.Talents;};
-        actor.fillTalentValues <- @(n,force) null;
-        local background={getContainer=@() {getActor=@() actor},onAddEquipment=null};
-        ::fixHooks["skills/backgrounds/legend_berserker_commander_background"](background);
-        ::new=function(path){
-            if(path.find("accessory/")!=null) return ::makeItem("wraps",4,0);
-            if(path.find("throwing_axe")!=null) return ::makeItem("axe");
-            choices[path]<-true;
-            return ::makeItem(path);
-        };
-        ::Math.rand=@(lo,hi) i;
-        background.onAddEquipment();
-        assert(actor.getTalents()[0]==3 && actor.getTalents()[4]==3);
-        assert(actor.getItems().getAllItems().len()==4 && actor.getItems().getItemAtBagSlot(0).getID()=="axe");
-    }
-    ::inspect("hotfix / Berserker equipment callback",choices.len()==7,"weapon variants="+choices.len()+", items per loadout=4 (mock items)");
-    ::new=original;
-    ::Math.rand=rand;
-}
-
 
 // Exercise the current death and round hooks. The fixture chooses the
 // tile contents and deliberately simulates a skipped onBattleEnded callback.
@@ -1027,7 +881,7 @@ foreach(group in ["Spear","Throwing","Shield","Sword","HeavyArmor","Fast","Train
 
 // End-to-end script path: capture -> raise -> second death -> raise ->
 // permanent binding -> three actual Legends background stream round trips.
-// Use both hook combinations; equipment stays in the same five instances.
+// The original five items must stay with the same owner after binding.
 {
     local savedNew=::new;
     ::World.Flags.add("IsNecromancyOrigin");
@@ -1042,92 +896,88 @@ foreach(group in ["Spear","Throwing","Shield","Sword","HeavyArmor","Fast","Train
         if(path=="scripts/skills/backgrounds/legend_noble_shield")return ::makeDonor();
         return ::mockSkill(path);
     };
-    foreach(withFix in [false,true]){
-        ::NecroOrigin.resetBattle();
-        local roster=::makeRoster(8), caster=::makeActor("Necromancer"), unit=::makeActor("Kurt");
-        local field=null, spawned=0, removed=0;
-        local deathHooks=function(a,type){
-            a.getType <- @() type;
-            a.hasSprite <- @(s) false;
-            a.getNameOnly <- @() a.getName();
-            a.getTitle <- @() "";
-            a.getSkills().m <- {Skills=[]};
-            a.onDeath <- @(killer,skill,tile,fatal) null;
-            a.onMovementFinish <- @(t) null;
-            ::modHooks["entity/tactical/actor"](a);
-            if(withFix) ::fixHooks["items/item_container"](a.getItems());
-        };
-        deathHooks(unit,26);
-        unit.getSkills().m.Skills.push({getType=@() 4,getID=@() "perk.shield_expert"});
-        local gear=[::makeItem("weapon.sword"),::makeItem("shield",1,4),::makeItem("armor",2,0),
-                    ::makeItem("ammo.arrows",5,8),::makeItem("knife")];
-        foreach(n,it in gear){
-            it.ClassNameHash <- "scripts/items/"+it.getID();
-            it.m.Condition <- 41+n;
-            if(n==4) assert(unit.getItems().addToBag(it,1));
-            else assert(unit.getItems().equip(it));
-        }
-        ::Tactical.Entities.removeCorpse=function(t){removed++;};
-        ::Tactical.spawnEntity=function(script,x,y){
-            spawned++;
-            local z=::makeActor("Wiederganger");
-            z.getTile=@() field;
-            z.setFaction <- function(f){this.m.Faction<-f;};
-            z.onUpdateInjuryLayer <- ::empty;
-            z.m.BaseProperties <- z.getBaseProperties();
-            z.m.Hitpoints <- 0;
-            z.m.IsResurrected <- false;
-            z.m.XP=20;
-            z.actor <- {onResurrected=::actorMethods.onResurrected.bindenv(z)};
-            z.pickupMeleeWeaponAndShield <- ::engineMethods.pickupMeleeWeaponAndShield;
-            z.onResurrected <- ::engineMethods.onResurrected;
-            z.riseFromGround <- ::empty;
-            deathHooks(z,99);
-            if(withFix) ::fixHooks["entity/tactical/actor"](z);
-            return z;
-        };
-        for(local cycle=0;cycle<2;cycle++){
-            field=::corpseTile();
-            local body=field.Properties.get("Corpse");
-            body.Items <- unit.getItems();
-            body.Armor <- [10,5];
-            body.Hitpoints <- 0.5;
-            body.Name <- "";
-            body.Description <- "";
-            unit.onDeath(null,null,field,0);
-            unit.die();
-            local old=unit, uid=body.NecroUID;
-            unit=::NecroOrigin.resurrectAsThrall(caster,field);
-            if(unit==null) {foreach(w in ::warnings)print(w+"\n");}
-            assert(unit!=null);
-            ::NecroOrigin.finishRise(caster,unit);
-            local record=::NecroOrigin.findCorpseRecord(unit);
-            assert(record!=null && record.Type==26 && record.Name=="Kurt" && record.Perks[0]=="perk.shield_expert");
-            assert(unit.getFlags().get("NecroCorpseUID")==uid && unit.m.Faction==::Const.Faction.PlayerAnimals);
-            assert(!field.Properties.has("Corpse") && old.getItems().getAllItems().len()==0);
-        }
-        ::inspect("lifecycle / re-raise, hotfix="+withFix,spawned==2 && removed==2 && ::NecroOrigin.isHumanThrall(unit),
-            "spawns="+spawned+", removals="+removed+", current name="+unit.getName());
-        local cast=clone ::necro_permanent_resurrection_skill;
-        cast.getContainer <- @() {getActor=@() caster};
-        local tile={getEntity=@() unit,IsVisibleForPlayer=false};
-        local ok=cast.onUse(caster,tile);
-        if(!ok){foreach(w in ::warnings)print(w+"\n");}
-        assert(ok && cast.isUsedThisCombat() && roster.getAll().len()==1 && !unit.isAlive());
-        local bro=roster.getAll()[0], bg=bro.m.Background;
-        local held=bro.getItems().getAllItems();
-        foreach(n,it in gear) assert(held.find(it)!=null && it.m.Condition==41+n && it.getContainer()==bro.getItems());
-        for(local i=0;i<3;++i){
-            local stream=::saveStream();
-            bg.onSerialize(stream);
-            bg=::makeBackground();
-            bg.onDeserialize(stream);
-            assert(stream.remaining()==0 && bg.m.CustomPerkTree.len()>0);
-        }
-        ::inspect("lifecycle / bind and reload, hotfix="+withFix,held.len()==5 && bro.getName()=="Kurt" && bg.m.RisenType==26 &&
-            bg.m.DonorBg=="legend_noble_shield" && bro.m.Attributes.len()==8 && bg.m.PerkTreeMap.len()>0,
-            "name="+bro.getName()+", real items="+held.len()+", background="+bg.m.Name);
+    ::NecroOrigin.resetBattle();
+    local roster=::makeRoster(8), caster=::makeActor("Necromancer"), unit=::makeActor("Kurt");
+    local field=null, spawned=0, removed=0;
+    local deathHooks=function(a,type){
+        a.getType <- @() type;
+        a.hasSprite <- @(s) false;
+        a.getNameOnly <- @() a.getName();
+        a.getTitle <- @() "";
+        a.getSkills().m <- {Skills=[]};
+        a.onDeath <- @(killer,skill,tile,fatal) null;
+        a.onMovementFinish <- @(t) null;
+        ::modHooks["entity/tactical/actor"](a);
+    };
+    deathHooks(unit,26);
+    unit.getSkills().m.Skills.push({getType=@() 4,getID=@() "perk.shield_expert"});
+    local gear=[::makeItem("weapon.sword"),::makeItem("shield",1,4),::makeItem("armor",2,0),
+                ::makeItem("ammo.arrows",5,8),::makeItem("knife")];
+    foreach(n,it in gear){
+        it.ClassNameHash <- "scripts/items/"+it.getID();
+        it.m.Condition <- 41+n;
+        if(n==4) assert(unit.getItems().addToBag(it,1));
+        else assert(unit.getItems().equip(it));
     }
+    ::Tactical.Entities.removeCorpse=function(t){removed++;};
+    ::Tactical.spawnEntity=function(script,x,y){
+        spawned++;
+        local z=::makeActor("Wiederganger");
+        z.getTile=@() field;
+        z.setFaction <- function(f){this.m.Faction<-f;};
+        z.onUpdateInjuryLayer <- ::empty;
+        z.m.BaseProperties <- z.getBaseProperties();
+        z.m.Hitpoints <- 0;
+        z.m.IsResurrected <- false;
+        z.m.XP=20;
+        z.actor <- {onResurrected=::actorMethods.onResurrected.bindenv(z)};
+        z.pickupMeleeWeaponAndShield <- ::engineMethods.pickupMeleeWeaponAndShield;
+        z.onResurrected <- ::engineMethods.onResurrected;
+        z.riseFromGround <- ::empty;
+        deathHooks(z,99);
+        return z;
+    };
+    for(local cycle=0;cycle<2;cycle++){
+        field=::corpseTile();
+        local body=field.Properties.get("Corpse");
+        body.Items <- unit.getItems();
+        body.Armor <- [10,5];
+        body.Hitpoints <- 0.5;
+        body.Name <- "";
+        body.Description <- "";
+        unit.onDeath(null,null,field,0);
+        unit.die();
+        local old=unit, uid=body.NecroUID;
+        unit=::NecroOrigin.resurrectAsThrall(caster,field);
+        if(unit==null) {foreach(w in ::warnings)print(w+"\n");}
+        assert(unit!=null);
+        ::NecroOrigin.finishRise(caster,unit);
+        local record=::NecroOrigin.findCorpseRecord(unit);
+        assert(record!=null && record.Type==26 && record.Name=="Kurt" && record.Perks[0]=="perk.shield_expert");
+        assert(unit.getFlags().get("NecroCorpseUID")==uid && unit.m.Faction==::Const.Faction.PlayerAnimals);
+        assert(!field.Properties.has("Corpse") && old.getItems().getAllItems().len()==0);
+    }
+    ::inspect("lifecycle / re-raise",spawned==2 && removed==2 && ::NecroOrigin.isHumanThrall(unit),
+        "spawns="+spawned+", removals="+removed+", current name="+unit.getName());
+    local cast=clone ::necro_permanent_resurrection_skill;
+    cast.getContainer <- @() {getActor=@() caster};
+    local tile={getEntity=@() unit,IsVisibleForPlayer=false};
+    local ok=cast.onUse(caster,tile);
+    if(!ok){foreach(w in ::warnings)print(w+"\n");}
+    assert(ok && cast.isUsedThisCombat() && roster.getAll().len()==1 && !unit.isAlive());
+    local bro=roster.getAll()[0], bg=bro.m.Background;
+    local held=bro.getItems().getAllItems();
+    foreach(n,it in gear) assert(held.find(it)!=null && it.m.Condition==41+n && it.getContainer()==bro.getItems());
+    for(local i=0;i<3;++i){
+        local stream=::saveStream();
+        bg.onSerialize(stream);
+        bg=::makeBackground();
+        bg.onDeserialize(stream);
+        assert(stream.remaining()==0 && bg.m.CustomPerkTree.len()>0);
+    }
+    ::inspect("lifecycle / bind and reload",held.len()==5 && bro.getName()=="Kurt" && bg.m.RisenType==26 &&
+        bg.m.DonorBg=="legend_noble_shield" && bro.m.Attributes.len()==8 && bg.m.PerkTreeMap.len()>0,
+        "name="+bro.getName()+", real items="+held.len()+", background="+bg.m.Name);
     ::new=savedNew;
 }
 /*@training*/
