@@ -59,6 +59,6 @@ this.necro_one_with_the_sword_trait <- this.inherit("scripts/skills/skill", {
 	{
 		if (_skill == null) return;
 		if (!_skill.isAttack() || _skill.isRanged()) return;
-		_properties.DamageDirectAdd += 0.10;
+		_properties.DamageDirectAdd += 0.15;
 	}
 });

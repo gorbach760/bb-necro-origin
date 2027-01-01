@@ -7,7 +7,7 @@
 // vanilla barbarian calls below are placeholders he intends to replace.
 // Nothing grants this skill yet.
 // ---------------------------------------------------------------------------
-this.necro_barbarian_rotation_skill <- this.inherit("scripts/skills/actives/barbarian_fury", {
+this.necro_barbarian_rotation_skill <- this.inherit("scripts/skills/actives/barbarian_fury_skill", {
 	m = {},
 
 	function create()

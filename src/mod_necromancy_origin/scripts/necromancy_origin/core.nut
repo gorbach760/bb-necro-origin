@@ -675,7 +675,7 @@
 // own maintained list of human entity types - only those can be ripped.
 ::NecroOrigin.isSoulRipHuman <- function ( _entity )
 {
-	if (_entity == null) return false;
+	if (_entity == null || _entity.getFlags().has("undead") || _entity.getFlags().has("NecroSoulRipped")) return false;
 	::NecroOrigin.buildRisenTable();
 	local t = -1;
 	try { t = _entity.getType(); } catch (e) { return false; }
@@ -696,11 +696,19 @@
 	local ids = [];
 	try { foreach (sk in container.getAllSkillsOfType(::Const.SkillType.Injury)) ids.push(sk.getID()); } catch (e) {}
 	try { foreach (sk in container.getAllSkillsOfType(::Const.SkillType.PermanentInjury)) ids.push(sk.getID()); } catch (e) {}
+	local harmful = [
+		"effects.bleeding", "effects.spider_poison", "effects.goblin_poison",
+		"effects.legend_redback_spider_poison", "effects.legend_basilisk_poison",
+		"effects.legend_rat_poison", "effects.legend_zombie_poison",
+		"effects.legend_RSW_bleeding_effect", "effects.legend_RSW_poison_effect"
+	];
 	try {
 		foreach (sk in container.m.Skills)
 		{
 			local id = sk.getID();
-			if ((id.find("bleeding") != null || id.find("poison") != null) && ids.find(id) == null) ids.push(id);
+			// removeByID removes a single stack. Retain duplicate harmful
+			// effects and leave poison immunity, weapon coatings and perks alone.
+			if (harmful.find(id) != null) ids.push(id);
 		}
 	} catch (e) {}
 	foreach (id in ids)
@@ -717,6 +725,7 @@
 // Resurrection has nothing to bind and rightly refuses the husk.
 ::NecroOrigin.convertToThrall <- function ( _user, _entity )
 {
+	local livingType = _entity.getType();
 	// World-map bookkeeping BEFORE the flip, exactly what a real death does
 	// (actor.nut onDeath/onRetreat): a tactical entity is struck off its
 	// world party's troop roster only when it DIES or FLEES. A soul-ripped
@@ -740,6 +749,8 @@
 	try { _entity.getSprite("socket").setBrush(_user.getSprite("socket").getBrush().Name); } catch (e) {}
 	_entity.getFlags().set("NecroTemporaryThrall", true);
 	_entity.getFlags().set("NecroSoulRipped", true);
+	_entity.getFlags().set("NecroLivingType", livingType);
+	if (::NecroOrigin.isCarryingRanged(_entity)) _entity.getFlags().set("NecroArcher", true);
 	_entity.getFlags().set("undead", true);
 
 	// the grave shows on him (3.3.37 / 3.3.38 - master's order: a soul-ripped
@@ -2697,6 +2708,15 @@
 }
 
 // Perk synergies applied to the *temporary* thrall at raise time.
+// A conversion has a living template but never a bindable corpse identity.
+::NecroOrigin.thrallLivingType <- function ( _entity )
+{
+	local flags = _entity.getFlags();
+	if (flags.has("NecroSoulRipped"))
+		return flags.has("NecroLivingType") ? flags.getAsInt("NecroLivingType") : -1;
+	return flags.has("NecroSourceType") ? flags.getAsInt("NecroSourceType") : -1;
+}
+
 ::NecroOrigin.applyTemporaryBonuses <- function ( _user, _entity )
 {
 	// Tier 5 - Greater Thralls: +10% of the thrall's own base attributes
@@ -2707,9 +2727,7 @@
 	if (::NecroOrigin.hasPerkConst(_user, "NecroGreaterThralls"))
 	{
 		local b = _entity.getBaseProperties();
-		local living = null;
-		if (_entity.getFlags().has("NecroSourceType"))
-			living = ::NecroOrigin.getLivingTemplate(_entity.getFlags().getAsInt("NecroSourceType"));
+		local living = ::NecroOrigin.getLivingTemplate(::NecroOrigin.thrallLivingType(_entity));
 		if (living == null)
 		{
 			local rec = ::NecroOrigin.findCorpseRecord(_entity);
@@ -2771,8 +2789,7 @@
 	// still rises with the banner in hand (3.3.22 default, an item, not
 	// an awakening), it simply rallies nobody. The ROSTER-side trait of a
 	// permanently bound bearer is unaffected - brothers as usual.
-	local srcType = -1;
-	if (_entity.getFlags().has("NecroSourceType")) srcType = _entity.getFlags().getAsInt("NecroSourceType");
+	local srcType = ::NecroOrigin.thrallLivingType(_entity);
 	if (srcType == ::Const.EntityType.StandardBearer && ::NecroOrigin.hasPerkConst(_user, "NecroLingeringMemory") && ::NecroOrigin.grantSkill(_entity, "scripts/skills/effects/necro_leading_the_horde_effect") != null)
 		::logInfo("[NecroOrigin] leading the horde: the standard bearer rallies the thralls");
 
@@ -3354,9 +3371,7 @@
 	// living version, less a fifth for the rot in its eyes. Never lowers it
 	// below what the zombie body already knows (the Greater Thralls math
 	// applied earlier stays as the floor).
-	local living = null;
-	if (_entity.getFlags().has("NecroSourceType"))
-		living = ::NecroOrigin.getLivingTemplate(_entity.getFlags().getAsInt("NecroSourceType"));
+	local living = ::NecroOrigin.getLivingTemplate(::NecroOrigin.thrallLivingType(_entity));
 	if (living == null && record != null && ("Attributes" in record) && record.Attributes != null && record.Attributes.len() > 0)
 		living = record.Attributes;
 	if (living != null && ("RangedSkill" in living))

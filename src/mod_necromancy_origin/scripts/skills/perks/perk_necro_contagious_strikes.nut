@@ -12,7 +12,7 @@ this.perk_necro_contagious_strikes <- this.inherit("scripts/skills/skill", {
 		this.m.ID = "perk.necro_contagious_strikes";
 		this.m.Name = this.Const.Strings.PerkName.NecroContagiousStrikes;
 		this.m.Description = this.Const.Strings.PerkDescription.NecroContagiousStrikes;
-		this.m.Icon = "ui/perks/reclamation_circle.png";
+		this.m.Icon = "ui/perks/necro_contagious_circle.png";
 		this.m.IconMini = "reclamation_circle_mini";
 		this.m.Type = this.Const.SkillType.Perk;
 		this.m.Order = this.Const.SkillOrder.Perk;
