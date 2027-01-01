@@ -69,4 +69,45 @@ foreach(index,def in ::Const.Perks.PerkDefObjects){
 }
 assert(tree.len()==7 && bg.m.PerkTreeMap.len()==9);
 assert(::hooks["items/item_container"].len()==1 && ::hooks["entity/tactical/actor"].len()==1);
+::include("training/scripts/!mods_preload/necro_training.nut");
+assert(::queue.len()==2 && ::registry.mod_necromancy_training==2);
+::queue[1]();
+::include("training/scripts/scenarios/tactical/necro_training_scenario.nut");
+::include("training/scripts/skills/effects/necro_training_observer.nut");
+assert(::necro_training_scenario.parentPath=="scripts/scenarios/tactical/scenario_template");
+assert(::hooks["states/main_menu_state"].len()==1 && ::hooks["states/tactical_state"].len()==2);
+// Optional local references supply both real Legends.grant methods.
+/*@grants*/
+if ("Perks" in ::Legends) {
+    ::MSU <- {isKindOf=@(o,k) o.ClassName==k};
+    ::Legends.Actives.ActiveDefObjects <- ::Legends.Actives.defs;
+    ::Legends.Perks.onCreate <- function(s,i){s.m.ID <- ::Legends.Perks.getID(i);};
+    ::new <- function(path){
+        local s=clone getroottable()[split(path,"/").top()];
+        s.m=clone s.m;
+        s.ClassName <- "skill";
+        s.getContainer <- function(){return this.m.Container;};
+        if(path.find("/perks/")!=null) s.create();
+        else foreach(def in ::Legends.Actives.defs) if(path==def.Script) s.m.ID <- def.ID;
+        return s;
+    };
+    local scene=clone ::necro_training_scenario;
+    local known={};
+    local skills={update=@() null,hasSkill=@(id) id in known,getSkillByID=@(id) known[id],
+        hasActive=@(idx) ::Legends.Actives.getID(idx) in known,add=function(s){
+            s.m.Container <- this;
+            known[s.m.ID] <- s;
+            if("onAdded" in s) s.onAdded();
+        }};
+    local mage={ClassName="actor",getSkills=@() skills,getFlags=@() {set=@(k,v) null}};
+    scene.player=@(tile,name) mage;
+    scene.equip=@(a,path) null;
+    scene.master(null,["NecroSharingTheBrains"]);
+    assert("actives.necro_raise_dead" in known && "perk.necro_sharing_the_brains" in known && known.len()==3);
+    known={};
+    scene.master(null,["NecroPermanentResurrection","NecroSoulRip"]);
+    assert("actives.necro_raise_dead" in known && "actives.necro_permanent_resurrection" in known &&
+        "actives.necro_soul_rip" in known && known.len()==6);
+    print("Legends grants OK: Raise Dead, Permanent Resurrection, Soul Rip via perk.onAdded.\n");
+}
 print("SMOKE OK: "+::loaded.len()+" scripts loaded, 9 perks in their assigned rows, 4 actives, 4 AI behaviors, "+::hooks.len()+" hook targets.\n");

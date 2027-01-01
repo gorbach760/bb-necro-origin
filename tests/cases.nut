@@ -980,4 +980,5 @@ foreach(group in ["Spear","Throwing","Shield","Sword","HeavyArmor","Fast","Train
         "name="+bro.getName()+", real items="+held.len()+", background="+bg.m.Name);
     ::new=savedNew;
 }
+/*@training*/
 print("END OF PROBES: "+::tests+" observations, "+::issues+" flagged.\n");
