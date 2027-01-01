@@ -39,7 +39,6 @@ this.necro_training_scenario <- this.inherit("scripts/scenarios/tactical/scenari
 			case "spread": this.contagion(); break;
 			case "banner": this.standard(); break;
 			case "rescue": this.rescue(); break;
-			case "flail": this.thresh(); break;
 			default: throw "Unknown necromancy exercise";
 		}
 
@@ -345,31 +344,6 @@ this.necro_training_scenario <- this.inherit("scripts/scenarios/tactical/scenari
 		}
 	}
 
-	function thresh()
-	{
-		foreach (i, y in [12, 18])
-		{
-			local tile = this.at(14, y);
-			local fighter = this.player(tile, i == 0 ? "Flail" : "Chain");
-			this.equip(fighter, i == 0 ? "scripts/items/weapons/two_handed_flail" : "scripts/items/weapons/legend_chain");
-			fighter.getSkills().getSkillByID("actives.thresh").m.StunChance = 100;
-			local first = this.target(tile.getNextTile(0), "Click first");
-			first.setHitpoints(1);
-			this.target(tile.getNextTile(1), i == 0 ? "Stun me" : "Daze me", 240);
-			local immune = this.target(tile.getNextTile(2), "Immune", 240);
-			if (i == 0) immune.getBaseProperties().IsImmuneToStun = true;
-			else immune.getBaseProperties().IsImmuneToDaze = true;
-			immune.getSkills().update();
-		}
-
-		local berserker = this.player(this.at(11, 15), "Berserker");
-		// Exercise the real equipment callback without starting a campaign or
-		// adding a second background to the scenario character.
-		local bg = this.new("scripts/skills/backgrounds/legend_berserker_commander_background");
-		bg.setContainer(berserker.getSkills());
-		bg.onAddEquipment();
-	}
-
 	function say(_text)
 	{
 		::logInfo("[NecroTraining] " + _text);
@@ -443,7 +417,6 @@ this.necro_training_scenario <- this.inherit("scripts/scenarios/tactical/scenari
 				else if (key == "soul") this.say("Soul Rip once. Full survives, Wounded turns.");
 				else if (key == "spread") this.say("Wait for the kill. Cover the corpse to block the next rise.");
 				else if (key == "rescue") this.say("Watch Shield and Rotation before the archers act.");
-				else if (key == "flail") this.say("Use Thresh on Click first. The immune target should resist.");
 			}
 			if (_round > 5) return;
 			local units = this.Tactical.Entities.getAllInstancesAsArray();

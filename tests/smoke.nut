@@ -73,7 +73,7 @@ assert(::queue.len()==2 && ::registry.mod_legends_berserker_fix==5);
 ::queue[1]();
 assert(::hooks["items/item_container"].len()==2 && ::hooks["entity/tactical/actor"].len()==2);
 ::include("training/scripts/!mods_preload/necro_training.nut");
-assert(::queue.len()==3 && ::registry.mod_necromancy_training==1);
+assert(::queue.len()==3 && ::registry.mod_necromancy_training==2);
 ::queue[2]();
 ::include("training/scripts/scenarios/tactical/necro_training_scenario.nut");
 ::include("training/scripts/skills/effects/necro_training_observer.nut");

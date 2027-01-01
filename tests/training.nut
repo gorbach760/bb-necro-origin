@@ -21,8 +21,6 @@
     /*@rotationCheck*/
 };
 ::drillHooks <- ::HooksByScript;
-::drillPatch <- null;
-::mods_getRegisteredMod <- @(name) name=="mod_legends_berserker_fix" ? ::drillPatch : null;
 ::World.Flags=::makeFlags();
 ::Tactical.State <- null;
 ::drillState <- function(){
@@ -52,18 +50,20 @@
     foreach (release in [true,false]){
         local menu=::drillMenu(release), stock=menu.scenario_menu_module_onQueryData();
         ::drillHooks["states/main_menu_state"](menu);
-        foreach(version in [null,4,5,"5.0.0"]){
-            ::drillPatch=version==null ? null : {Version=version};
-            local rows=menu.scenario_menu_module_onQueryData();
-            local extra=rows.len()-stock.len(), found={};
-            foreach(i,row in rows) {
-                assert(row.id < 100 && !(row.id in found));
-                found[row.id] <- true;
-                if(i<stock.len()) assert(row.id==stock[i].id && row.name==stock[i].name);
-            }
-            ::inspect("training / Legends menu "+(release?"release":"debug"),extra==((version==null||version==4)?8:9),
-                "hotfix="+version+", stock="+stock.len()+", exercises="+extra);
+        local expected=["range","control","bind","soul","spread","banner","rescue","plain"];
+        local rows=menu.scenario_menu_module_onQueryData();
+        local extra=rows.len()-stock.len(), found={};
+        assert(extra==expected.len() && menu.m.NecroTrainingIDs.len()==expected.len());
+        foreach(i,row in rows) {
+            assert(row.id < 100 && !(row.id in found));
+            found[row.id] <- true;
+            if(i<stock.len()) assert(row.id==stock[i].id && row.name==stock[i].name);
+            else assert(menu.m.NecroTrainingIDs[row.id]==expected[i-stock.len()]);
         }
+        local again=menu.scenario_menu_module_onQueryData();
+        foreach(i,row in rows) assert(row.id==again[i].id && row.name==again[i].name);
+        ::inspect("training / Legends menu "+(release?"release":"debug"),again.len()==rows.len() &&
+            ::NecroTraining.Drills.len()==expected.len(),"stock="+stock.len()+", exercises="+extra+", stable on reopen");
         menu.m.SelectedScenarioID=42;
         menu.onSiblingAdded("TacticalState");
         ::inspect("training / stock scenario",::Tactical.State.m.Scenario.Path.find("enraged_hyena")!=null &&
@@ -205,13 +205,6 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
         item.isLoaded <- function(){return this.m.Loaded;};
         item.setLoaded <- function(b){this.m.Loaded=b;};
     }
-    if(path.find("two_handed_flail")!=null || path.find("legend_chain")!=null){
-        item.onEquip=function(){
-            local action=::mockSkill("actives.thresh");
-            action.m <- {StunChance=20,IsChain=path.find("legend_chain")!=null};
-            this.getContainer().getActor().getSkills().add(action);
-        };
-    }
     return item;
 };
 
@@ -239,7 +232,7 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
     b.IsRooted <- false;
     b.IsImmuneToRotation <- false;
     b.IsMovable <- true;
-    foreach(k in ["IsAffectedByDyingAllies","IsAffectedByLosingHitpoints","IsImmuneToStun","IsImmuneToDaze"]) b[k]<-false;
+    foreach(k in ["IsAffectedByDyingAllies","IsAffectedByLosingHitpoints"]) b[k]<-false;
     a.getFaction=@() m.Faction;
     a.setFaction <- function(f){m.Faction=f;};
     m.IsControlledByPlayer <- player;
@@ -255,8 +248,6 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
     a.getNameOnly <- @() a.getName();
     a.getTitle <- @() "";
     a.hasSprite <- @(s) false;
-    a.getTalents <- @() m.Talents;
-    a.fillTalentValues <- @(count,recruit) null;
     a.getTile=@() tile;
     a.isPlacedOnMap <- @() tile!=null && m.Alive;
     a.getType <- @() path.find("marksman")!=null?36:path.find("swordmaster")!=null?49:path.find("thug")!=null?34:path.find("assassin")!=null?88:99;
@@ -270,10 +261,6 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
     a.onMovementFinish <- @(t) null;
     a.onDeath <- @(killer,skill,t,fatality) null;
     ::modHooks["entity/tactical/actor"](a);
-    if(::drillPatch!=null){
-        ::fixHooks["items/item_container"](a.getItems());
-        ::fixHooks["entity/tactical/actor"](a);
-    }
     a.killSilently <- function(killer=null){
         local c=clone ::Const.Corpse;
         c.Items=a.getItems();c.Tile=tile;c.IsResurrectable=true;
@@ -318,11 +305,6 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
     }
     if(path.find("scripts/items/")==0) return ::drillItem(path);
     if(path.find("scripts/ai/")==0) return {m={ID=split(path,"/").top()}};
-    if(path=="scripts/skills/backgrounds/legend_berserker_commander_background"){
-        local bg={onAddEquipment=null,setContainer=function(c){this.sk<-c;},getContainer=function(){return this.sk;}};
-        ::fixHooks["skills/backgrounds/legend_berserker_commander_background"](bg);
-        return bg;
-    }
     if(path=="scripts/skills/backgrounds/necro_risen_background"){
         local bg=::makeBackground();
         bg.getID <- function(){return this.m.ID;};
@@ -356,7 +338,6 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
 };
 ::World.Assets.getBrothersMax=@() 20;
 ::drillHooks["states/world/asset_manager"](::World.Assets);
-::Const.World.Common <- {pickArmor=@(list) ::makeItem("armor",2,0)};
 ::drillStart <- function(key){
     local board=::drillBoard(), menu=::drillMenu();
     ::drillHooks["states/main_menu_state"](menu);
@@ -381,7 +362,7 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
         local board=::drillStart(drill.Key);
         local summons=::Tactical.Entities.getInstancesOfFaction(2);
         foreach(a in summons) assert(!a.isPlayerControlled() && a.getFlags().has("NecroTemporaryThrall") && board.roster.find(a)==null);
-        ::inspect("training / "+drill.Name,board.roster.len()==(drill.Key=="flail"?3:1),
+        ::inspect("training / "+drill.Name,board.roster.len()==1 && board.roster[0].isPlayerControlled(),
             "AI thralls="+summons.len()+", roster="+board.roster.len()+", corpses="+board.corpses.len());
         ::Tactical.State.onFinish();
         assert(::NecroOrigin.isOriginActive==active && !::NecroOrigin.isOriginActive() && ::NecroOrigin.CorpseData.len()==0);
@@ -470,36 +451,33 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
 }
 
 {
-    foreach(fix in [false,true]){
-        ::drillPatch=fix?{Version=5}:null;
-        foreach(coord in [[13,12],[15,15],[13,18],[11,15]]){
-            local x=coord[0], y=coord[1];
-            local board=::drillStart("bind"), mage=board.roster[0];
-            local field=::Tactical.getTileSquare(x,y);
-            assert(field.Level==(x==11?1:0));
-            assert(::NecroOrigin.canRaiseTile(field));
-            assert(::necro_raise_dead_skill.onUse(mage,field));
-            local unit=field.getEntity(), plan=::NecroOrigin.snapshotGear(unit.getItems());
-            assert(::NecroOrigin.isHumanThrall(unit) && !unit.isPlayerControlled() && board.roster.len()==1);
-            local bind=clone ::necro_permanent_resurrection_skill;
-            bind.getContainer <- @() mage.getSkills();
-            ::drillHooks["skills/actives/necro_permanent_resurrection_skill"](bind);
-            if(!bind.onUse(mage,field)){foreach(w in ::drillWarnings)print("WARN "+w+"\n");throw "Training bind failed";}
-            local bro=board.roster[1],items=bro.getItems();
-            assert(!unit.isAlive() && bind.isUsedThisCombat() && !::NecroOrigin.hasRosterSpace());
-            foreach(entry in plan) assert(::NecroOrigin.hasItem(items,entry.Item));
-            assert(items.getAllItems().len()==plan.len() && plan.len()==(x==11?1:y==12?3:y==15?4:0));
-            if(y==12) assert(bro.getSkills().hasSkill("traits.necro_one_with_the_sword") &&
-                bro.getSkills().hasSkill("perk.shield_expert") && bro.getSkills().hasSkill("perk.mastery.sword"));
-            if(x==15) assert(bro.getSkills().hasSkill("perk.mastery.crossbow"));
-            if(x==11) assert(bro.getSkills().hasSkill("traits.necro_hardened_skin") &&
-                bro.getSkills().hasSkill("racial.champion") && bro.getName()=="Nadir");
-            local lines=board.logs.filter(@(i,t) t.find("Roster +")!=null);
-            ::inspect("training / ritual "+x+","+y+" hotfix="+fix,lines.len()==1 && bro.isPlayerControlled() &&
-                bro.getFlags().has("PlayerZombie") && !bro.getFlags().has("NecroTemporaryThrall"),
-                "original items="+plan.len()+", AI removed, permanent roster member created");
-            ::Tactical.State.onFinish();
-        }
+    foreach(coord in [[13,12],[15,15],[13,18],[11,15]]){
+        local x=coord[0], y=coord[1];
+        local board=::drillStart("bind"), mage=board.roster[0];
+        local field=::Tactical.getTileSquare(x,y);
+        assert(field.Level==(x==11?1:0));
+        assert(::NecroOrigin.canRaiseTile(field));
+        assert(::necro_raise_dead_skill.onUse(mage,field));
+        local unit=field.getEntity(), plan=::NecroOrigin.snapshotGear(unit.getItems());
+        assert(::NecroOrigin.isHumanThrall(unit) && !unit.isPlayerControlled() && board.roster.len()==1);
+        local bind=clone ::necro_permanent_resurrection_skill;
+        bind.getContainer <- @() mage.getSkills();
+        ::drillHooks["skills/actives/necro_permanent_resurrection_skill"](bind);
+        if(!bind.onUse(mage,field)){foreach(w in ::drillWarnings)print("WARN "+w+"\n");throw "Training bind failed";}
+        local bro=board.roster[1],items=bro.getItems();
+        assert(!unit.isAlive() && bind.isUsedThisCombat() && !::NecroOrigin.hasRosterSpace());
+        foreach(entry in plan) assert(::NecroOrigin.hasItem(items,entry.Item));
+        assert(items.getAllItems().len()==plan.len() && plan.len()==(x==11?1:y==12?3:y==15?4:0));
+        if(y==12) assert(bro.getSkills().hasSkill("traits.necro_one_with_the_sword") &&
+            bro.getSkills().hasSkill("perk.shield_expert") && bro.getSkills().hasSkill("perk.mastery.sword"));
+        if(x==15) assert(bro.getSkills().hasSkill("perk.mastery.crossbow"));
+        if(x==11) assert(bro.getSkills().hasSkill("traits.necro_hardened_skin") &&
+            bro.getSkills().hasSkill("racial.champion") && bro.getName()=="Nadir");
+        local lines=board.logs.filter(@(i,t) t.find("Roster +")!=null);
+        ::inspect("training / ritual "+x+","+y,lines.len()==1 && bro.isPlayerControlled() &&
+            bro.getFlags().has("PlayerZombie") && !bro.getFlags().has("NecroTemporaryThrall"),
+            "original items="+plan.len()+", AI removed, permanent roster member created");
+        ::Tactical.State.onFinish();
     }
     local board=::drillStart("plain"), field=::Tactical.getTileSquare(15,15);
     assert(::necro_raise_dead_skill.onUse(board.roster[0],field));
@@ -573,15 +551,6 @@ foreach(i,p in ["NecroRaiseDead","NecroPermanentResurrection","NecroSoulRip","Ne
     ::inspect("training / rooted archer",rot.onEvaluate(swap)==0,"AI skips an invalid rescue");
     ::inspect("training / guards",shield.getItems().getItemAtSlot(1)!=null && !shield.getSkills().hasSkill("actives.rotation") &&
         swap.getSkills().hasSkill("actives.rotation") && swap.getItems().getItemAtSlot(1)==null,"shield adjacent, Rotation one safe tile behind");
-    ::Tactical.State.onFinish();
-    ::drillPatch={Version=5};
-    board=::drillStart("flail");
-    local chain=board.find("Chain").getSkills().getSkillByID("actives.thresh");
-    local flail=board.find("Flail").getSkills().getSkillByID("actives.thresh");
-    local immune=board.units.filter(@(i,v) v.getName()=="Immune");
-    ::inspect("training / Thresh",chain.m.IsChain && !flail.m.IsChain && chain.m.StunChance==100 && flail.m.StunChance==100 &&
-        immune[0].getCurrentProperties().IsImmuneToStun && immune[1].getCurrentProperties().IsImmuneToDaze &&
-        board.find("Berserker").getItems().getAllItems().len()==4,"two rings and original hotfix equipment callback");
     ::Tactical.State.onFinish();
 }
 

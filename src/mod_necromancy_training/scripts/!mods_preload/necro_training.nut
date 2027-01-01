@@ -35,10 +35,6 @@
 		{
 			Key = "plain", Name = "Necro 7 - Bare Bones",
 			Brief = "Raise the marksman without Sharing the Brains. Compare his choices with the firing line. A full training roster blocks binding. The nearby weapon belongs to someone else."
-		},
-		{
-			Key = "flail", Name = "Necro 8 - Thresh",
-			Brief = "Use Thresh and Chain Thresh on the targets named Click first. Check the surviving victims and immune targets. Both skills have a 100% effect chance on hits in this drill. Check the berserker's starting gear."
 		}
 	],
 
@@ -75,7 +71,7 @@
 	}
 };
 
-::mods_registerMod(::NecroTraining.ID, 1, "Necromancy Origin - Training Battles");
+::mods_registerMod(::NecroTraining.ID, 2, "Necromancy Origin - Training Battles");
 ::mods_queue(::NecroTraining.ID, "mod_msu, mod_hooks, mod_legends, mod_necromancy_origin", function ()
 {
 	::mods_hookExactClass("states/main_menu_state", function (o)
@@ -87,19 +83,10 @@
 			local used = {};
 			foreach (row in rows) used[row.id] <- true;
 			this.m.NecroTrainingIDs <- {};
-			local patch = ::mods_getRegisteredMod("mod_legends_berserker_fix");
-			local hotfix = false;
-			if (patch != null)
-			{
-				// Mod Hooks reports numbers, Modern Hooks also supports semantic versions.
-				local version = "Version" in patch ? patch.Version : patch.getVersion();
-				hotfix = version.tostring().tointeger() >= 5;
-			}
 			// IDs >= 100 start the world map. Leave Legends' own 0..42 alone.
 			local id = 99;
 			foreach (drill in ::NecroTraining.Drills)
 			{
-				if (drill.Key == "flail" && !hotfix) continue;
 				while (id > 42 && id in used) --id;
 				if (id <= 42) break;
 				this.m.NecroTrainingIDs[id] <- drill.Key;
@@ -138,8 +125,7 @@
 		{
 			local scene = ::NecroTraining.current();
 			if (scene == null) return limit();
-			if (scene.m.NecroDrill == "plain") return 1;
-			return scene.m.NecroDrill == "flail" ? 3 : 2;
+			return scene.m.NecroDrill == "plain" ? 1 : 2;
 		}
 	});
 	// The binder already created the roster entry. Legends' onHired then
